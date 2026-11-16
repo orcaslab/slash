@@ -50,7 +50,7 @@ from slashkit.emit.metadata.system_map_ctx import (
 from slashkit.emit.hw.service_region.service_layer_ctx import *
 
 from slashkit.core.command_config import LinkerConfiguration, ShellType
-from slashkit.core.mem_pools import MEM_POOLS, POOL_BW_MBPS, shell_pool, shell_pools
+from slashkit.core.mem_pools import MEM_POOLS, MEM_VNOC_BW_MBPS, POOL_BW_MBPS, shell_pool, shell_pools, shell_vnoc_bw
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,8 @@ def build_mem_pools_context(instances: dict, shell_type: ShellType, base_bd=None
         )
     ctx = {"mem_direct": [], "mem_smart_nodes": [], "mem_smart_roots": [],
            "mem_pool_nocs": [], "mem_pools": available, "mem_pool_bw": POOL_BW_MBPS,
-           "mem_pool_ports": {}}
+           "mem_pool_ports": {},
+           "mem_vnoc_bw": shell_vnoc_bw(base_bd) if shell_type == ShellType.COMPUTE else MEM_VNOC_BW_MBPS}
     pools = {}
     for name in available:
         pool = shell_pool(base_bd, name) if shell_type == ShellType.COMPUTE else MEM_POOLS[name]

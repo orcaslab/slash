@@ -110,6 +110,9 @@ MEM_POOLS: Dict[str, MemPool] = {
 # value (resources/base/compute/scripts/any_slr_hbm.tcl, asl_bw).
 POOL_BW_MBPS = 1500
 
+# Booking of each MEM vNoC unit (hbm_vnoc_00..07) in the shipped compute shell (MB/s, read and write).
+MEM_VNOC_BW_MBPS = 500
+
 # Targets that are other names for a pool.
 MEM_POOL_ALIASES: Dict[str, str] = {"MEM_SLR2": "MEM"}
 
@@ -211,6 +214,22 @@ def _find_key(obj, key):
             if r is not None:
                 return r
     return None
+
+
+def shell_vnoc_bw(base_bd: Optional[Path]) -> int:
+    """Booking (MB/s) of the installed shell's MEM vNoC units, read from hbm_vnoc_00's S00_AXI CONNECTIONS
+    in its BD. The RM recreates these cells and must book what the shell booked (the shell's routes are
+    the RM's locked NoC solution). MEM_VNOC_BW_MBPS when the BD is absent or has no such cell."""
+    if base_bd is None:
+        return MEM_VNOC_BW_MBPS
+    try:
+        cell = _find_key(json.loads(Path(base_bd).read_text()), "hbm_vnoc_00")
+        conn = (cell or {}).get("interface_ports", {}).get("S00_AXI", {}).get("parameters", {}) \
+            .get("CONNECTIONS", {}).get("value", "")
+        m = re.search(r"read_bw \{(\d+)\}", conn)
+        return int(m.group(1)) if m else MEM_VNOC_BW_MBPS
+    except (ValueError, OSError, AttributeError):
+        return MEM_VNOC_BW_MBPS
 
 
 def shell_has_pool(base_bd: Optional[Path], pool: str) -> bool:

@@ -205,3 +205,26 @@ def test_pool_real_shell_bd():
     p = shell_pool(bd, "MEM_SLR0")
     assert (p.num_ports, p.pcs_per_port, p.bw_mbps, p.ini_strategy) == (4, 8, 1500, "driver")
     assert p.port_pcs(1) == [1, 5, 9, 13, 17, 21, 25, 29]
+
+
+def test_vnoc_bw_read_from_shell_bd(tmp_path):
+    """The RM books the MEM vNoC units as the installed shell does (500 when the BD has no such cell)."""
+    import json
+    from slashkit.core.mem_pools import shell_vnoc_bw, MEM_VNOC_BW_MBPS
+    bd = tmp_path / "slash_base.bd"
+    bd.write_text(json.dumps({"design": {"components": {"hbm_vnoc_00": {
+        "vlnv": "xilinx.com:ip:axi_noc:1.1", "interface_ports": {"S00_AXI": {"parameters": {
+            "CONNECTIONS": {"value": "M00_INI {read_bw {4000} write_bw {4000}}"}}}}}}}}))
+    assert shell_vnoc_bw(bd) == 4000
+    assert shell_vnoc_bw(None) == MEM_VNOC_BW_MBPS == 500
+    empty = tmp_path / "empty.bd"
+    empty.write_text(json.dumps({"design": {}}))
+    assert shell_vnoc_bw(empty) == 500
+
+
+def test_vnoc_bw_in_rm_template(tmp_path, monkeypatch):
+    """Linked RM: every hbm_vnoc unit carries the booking from the context (500 on the shipped shell)."""
+    t = _link(tmp_path, monkeypatch, ["MEM_SLR0_1"])
+    pat = r"CONFIG.CONNECTIONS \{M00_INI \{read_bw \{500\} write_bw \{500\}\}\}\s+CONFIG.NOC_PARAMS \{\}\s+" \
+          r"CONFIG.CATEGORY \{pl\}\s+\] \[get_bd_intf_pins /hbm_vnoc_0\d/S00_AXI\]"
+    assert len(re.findall(pat, t)) == 8

@@ -403,7 +403,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_00/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_00/S00_AXI]
@@ -427,7 +427,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_01/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_01/S00_AXI]
@@ -451,7 +451,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_02/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_02/S00_AXI]
@@ -475,7 +475,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_03/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_03/S00_AXI]
@@ -499,7 +499,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_04/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_04/S00_AXI]
@@ -523,7 +523,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_05/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_05/S00_AXI]
@@ -547,7 +547,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_06/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_06/S00_AXI]
@@ -571,7 +571,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_07/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_07/S00_AXI]
