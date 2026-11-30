@@ -259,12 +259,19 @@ Device::Device(const std::string& bdf, const std::string& vrtbinPath, bool progr
     if (platform == Platform::HARDWARE) {
         vrtdSession = std::make_shared<vrtd::Session>();
         vrtdDevice = vrtdSession->getDeviceByBdf(bdfFull);
-        // Without programming, the clock is set as before. With programming,
-        // a design that other clients already run keeps its clock: they are
-        // using it. vrtd parked the clock when the last holder left, so the
-        // sole holder of a skipped design sets it again.
+        // An open without programming is read-only: it neither writes a design
+        // nor touches the user clock. A clock change relocks the shell's clock
+        // wizard, and its lock drives the reset of the whole user region
+        // (ap_rst_n), so setting the clock here would reset whatever runs there
+        // -- a diagnostic open (a register dump) of a busy or hung design must
+        // not do that. A client that wants the clock set opens with program
+        // or calls setFrequency().
+        //
+        // With programming, a design that other clients already run keeps its
+        // clock: they are using it. The sole holder of a skipped design sets it
+        // again.
         bool programmed = false;
-        bool setClock = true;
+        bool setClock = false;
         if (program) {
             const vrtd::DesignWriteResult result = programDevice();
             programmed = !result.skipped;
