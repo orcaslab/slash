@@ -183,6 +183,8 @@ if {$user_clk_hz ne "" && [expr {$user_clk_hz > 0}]} {
     import_files -fileset constrs_1 -norecurse $ovr_xdc
     set_property -dict { used_in_synthesis false processing_order LATE } [get_files *user_clk_override.xdc]
 }
+# Procs the generated BD Tcl uses to build the host control-path firewall.
+source [file join [file dirname [file normalize [info script]]] ctl_firewall.tcl]
 source $generated_bd_tcl
 
 # Apply the default implementation strategy before sourcing the user pre-synth Tcl, so a
