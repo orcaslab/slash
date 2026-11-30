@@ -34,6 +34,8 @@ sequence is:
 
 1. A driver issues MMIO at the board while its PCIe link is down -- during a
    secondary bus reset, during reconfiguration, or because the board is wedged.
+   A link that is up does not help if the design behind the BAR has stopped
+   answering: a host read into a hung kernel never gets a completion either.
 2. That access is an unsupported request or a completion timeout: an
    **uncorrectable PCIe error**.
 3. Error handling belongs to firmware (``GHES: APEI firmware first mode is
@@ -69,11 +71,34 @@ with a bare ``pci_bridge_secondary_bus_reset()``, which resets the bus while
 drivers continue to use it. Drivers must implement those callbacks for the
 notification to mean anything.
 
+**Answer every access, even from a hung design.** Images linked for the
+compute shell put an AXI Firewall (PG293) between the host and every kernel's
+AXI-Lite port, clocked by the static region rather than the kernel clock. A
+kernel that does not answer within 5 us gets an error response in its place;
+the host read completes with all ones instead of timing out. The firewall then
+blocks kernel accesses in that direction until it is cleared, and VRT turns the
+next failed read into a ``vrt::FirewallError`` that says what tripped. Recover
+by reprogramming the device; ``Device::clearFirewall()`` unblocks it once the
+kernel has been reset. Without VRT, the fault status is the word at offset
+``0x7FF0000`` of the BAR that maps the kernels, and writing ``1`` to
+``0x7FF0008`` unblocks:
+
+.. code-block:: text
+
+   v80-smi debug bar-poke -d <BDF> -b 0 -r -x 0x7FF0000
+   v80-smi debug bar-poke -d <BDF> -b 0 -w 0x7FF0008 1
+
+Images linked before the firewall existed lack it; relink them. It protects a
+loaded design only -- an access during reconfiguration still has nothing
+behind it, so nothing may touch the user BAR while an image is being written.
+
 **Stop firmware from escalating.** In BIOS, set ``NBIO SyncFlood Generation``
-to *Disabled* (Advanced -> AMD CBS -> NBIO Common Options) and enable
-``Enable AER Cap`` and EDPC/DPC. An unanswered access is then logged and
-contained rather than resetting the host -- and it is the only way to see the
-real PCIe error, since firmware-first destroys the evidence.
+to *Enabled* (Advanced -> AMD CBS -> NBIO Common Options -> NBIO RAS Common
+Options; the label is inverted, *Enabled* masks the flood) and enable
+``Enable AER Cap`` and EDPC/DPC. That contains errors the root complex raises,
+but not a completion timeout on a CPU load: the core takes a machine check with
+processor context corrupt and firmware resets the host regardless. Only the
+board answering every access prevents that.
 
 **Remove the reset windows.** Write the static shell to *both* boot partitions
 (see :doc:`install-from-packages`). A board reporting ``Shell: unknown`` is
