@@ -151,6 +151,7 @@ enum vrtd_ret {
     VRTD_RET_BUSY, ///< Requested resource is busy.
     VRTD_RET_SHELL_LOCKED, ///< Device is JTAG-booted and will not be auto-reset for shell switching.
     VRTD_RET_DEVICE_UNHEALTHY, ///< The card must be reset before it can be programmed (AMC not ready, user clock cannot be parked, or a previous design write failed).
+    VRTD_RET_RM_LIVE, ///< The loaded design is not known to be drained: it did not drain through its drain contract, has none, or vrtd does not know it. Forced by VRTD_DESIGN_WRITE_REPLACE_LIVE.
 };
 
 /**
@@ -430,7 +431,45 @@ enum vrtd_design_write_flags {
     VRTD_DESIGN_WRITE_FORCE = 1 << 0,
     /** More PDIs of the same design follow in later requests. */
     VRTD_DESIGN_WRITE_MORE = 1 << 1,
+    /**
+     * Write even if the loaded design is not known to be drained (VRTD_RET_RM_LIVE).  The
+     * user's decision: the reconfiguration may then cut transactions the old design still
+     * has in flight.
+     */
+    VRTD_DESIGN_WRITE_REPLACE_LIVE = 1 << 2,
 };
+
+/** Version of the RM drain contract (docs/howto/rm-drain-contract.rst). */
+#define VRTD_RM_DRAIN_VERSION 1
+/** Most drain-then-reset blocks one design can declare. */
+#define VRTD_RM_DRAIN_MAX 8
+
+/**
+ * @brief One kernel's drain-then-reset block (RM drain contract, version 1).
+ *
+ * 32 bytes of 32-bit registers: ID at +0x00, CTRL at +0x04, STATUS at +0x08.
+ */
+struct vrtd_rm_drain_block {
+    uint64_t addr;     ///< Absolute address of the block in the BAR's window.
+    uint32_t id;       ///< Value the ID register reads.
+    uint8_t bar;       ///< BAR the block is reached through.
+    uint8_t version;   ///< Contract version; VRTD_RM_DRAIN_VERSION.
+    uint16_t reserved; ///< Zero.
+} __attribute__((packed));
+
+/**
+ * @brief How vrtd can tell that a design is drained before it writes another one.
+ *
+ * The client that writes a design sends it; vrtd keeps it while the design is loaded.
+ * All-zero: the design declares nothing.
+ */
+struct vrtd_rm_contract {
+    uint64_t firewall_addr; ///< Control-path firewall registers (absolute address); 0 if none.
+    uint8_t firewall_bar;   ///< BAR the firewall is reached through.
+    uint8_t num_drain;      ///< Valid entries of @c drain.
+    uint8_t reserved[6];    ///< Zero.
+    struct vrtd_rm_drain_block drain[VRTD_RM_DRAIN_MAX];
+} __attribute__((packed));
 
 /**
  * @brief Request a design writer transfer.
@@ -461,15 +500,26 @@ enum vrtd_design_write_flags {
  * the same UUID and all but the last with VRTD_DESIGN_WRITE_MORE.  Only the
  * first request can be skipped; the client then skips the rest.
  *
- * The daemon rejects a request shorter than this struct with
- * VRTD_RET_BAD_REQUEST: daemon and clients must be upgraded together.
+ * Before it writes, the daemon makes sure the design the device holds is drained (the RM
+ * drain contract, docs/howto/rm-drain-contract.rst): it drains it through the contract the
+ * client that wrote it sent in @c rm, and refuses with VRTD_RET_RM_LIVE if that fails, if
+ * the design declared no contract, or if the daemon does not know what the device holds,
+ * unless VRTD_DESIGN_WRITE_REPLACE_LIVE is set.
+ *
+ * The daemon rejects a request shorter than VRTD_REQ_DESIGN_WRITE_V1_SIZE with
+ * VRTD_RET_BAD_REQUEST. A request of that size (a client from before the drain contract)
+ * declares no contract.
  */
 struct vrtd_req_design_write {
     uint32_t dev_number; ///< Device index (0-based).
     uint8_t required_shell; ///< One of vrtd_shell_type.
     uint8_t flags; ///< Bitmask of vrtd_design_write_flags.
     uint8_t uuid[VRTD_DESIGN_UUID_LEN]; ///< UUID of the design; all-zero if it has none.
+    struct vrtd_rm_contract rm; ///< How to tell that this design is drained.
 } __attribute__((packed));
+
+/** Size of a design write request from a client that sends no drain contract. */
+#define VRTD_REQ_DESIGN_WRITE_V1_SIZE 22
 
 struct vrtd_resp_design_write {
     uint8_t skipped; ///< Non-zero if the design was already loaded and nothing was written.

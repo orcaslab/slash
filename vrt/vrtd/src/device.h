@@ -45,6 +45,7 @@
 #include "array.h"
 #include "buffer.h"
 #include "design_state.h"
+#include "rm_state.h"
 
 struct design_writer;
 struct clock_driver;
@@ -79,6 +80,10 @@ struct device {
      *  Lives and dies with this struct, so a device that is rediscovered after a
      *  reset starts with no known design. */
     struct design_state design;
+    /** @brief What the user region holds, and the drain contract of a design vrtd
+     *  wrote (rm_state.h).  A device rediscovered after vrtd reset the card into
+     *  its shell holds none; any other new device object holds an unknown one. */
+    struct rm_state rm;
     /** @brief A design write failed: the card must be reset before the next one. */
     bool needs_reset;
     /** @brief HBM/DDR address-range allocator for DMA buffer placement (owning, may be NULL). */

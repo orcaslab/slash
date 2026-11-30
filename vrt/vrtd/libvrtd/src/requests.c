@@ -737,13 +737,14 @@ enum vrtd_ret vrtd_forget_design(int fd, uint32_t dev)
                             NULL, NULL);
 }
 
-enum vrtd_ret vrtd_design_write(
+enum vrtd_ret vrtd_design_write_ex(
     int fd,
     uint32_t dev,
     int input_fd,
     uint8_t required_shell,
     const uint8_t *uuid,
     uint8_t flags,
+    const struct vrtd_rm_contract *rm,
     struct vrtd_design_write_result *result_out
 )
 {
@@ -757,6 +758,9 @@ enum vrtd_ret vrtd_design_write(
     if (input_fd < 0) {
         return VRTD_RET_BAD_LIB_CALL;
     }
+    if (rm != NULL && rm->num_drain > VRTD_RM_DRAIN_MAX) {
+        return VRTD_RET_BAD_LIB_CALL;
+    }
 
     struct vrtd_req_design_write req = {
         .dev_number = dev,
@@ -765,6 +769,9 @@ enum vrtd_ret vrtd_design_write(
     };
     if (uuid != NULL) {
         memcpy(req.uuid, uuid, sizeof(req.uuid));
+    }
+    if (rm != NULL) {
+        req.rm = *rm;
     }
     struct vrtd_resp_design_write resp = {0};
 
@@ -786,13 +793,28 @@ enum vrtd_ret vrtd_design_write(
     return VRTD_RET_OK;
 }
 
-enum vrtd_ret vrtd_design_write_file(
+enum vrtd_ret vrtd_design_write(
+    int fd,
+    uint32_t dev,
+    int input_fd,
+    uint8_t required_shell,
+    const uint8_t *uuid,
+    uint8_t flags,
+    struct vrtd_design_write_result *result_out
+)
+{
+    return vrtd_design_write_ex(fd, dev, input_fd, required_shell, uuid, flags, NULL,
+                                result_out);
+}
+
+enum vrtd_ret vrtd_design_write_file_ex(
     int fd,
     uint32_t dev,
     const char *path,
     uint8_t required_shell,
     const uint8_t *uuid,
     uint8_t flags,
+    const struct vrtd_rm_contract *rm,
     struct vrtd_design_write_result *result_out
 )
 {
@@ -812,10 +834,24 @@ enum vrtd_ret vrtd_design_write_file(
         return VRTD_RET_BAD_LIB_CALL;
     }
 
-    enum vrtd_ret ret = vrtd_design_write(fd, dev, input_fd, required_shell,
-                                          uuid, flags, result_out);
+    enum vrtd_ret ret = vrtd_design_write_ex(fd, dev, input_fd, required_shell,
+                                             uuid, flags, rm, result_out);
     (void) close(input_fd);
     return ret;
+}
+
+enum vrtd_ret vrtd_design_write_file(
+    int fd,
+    uint32_t dev,
+    const char *path,
+    uint8_t required_shell,
+    const uint8_t *uuid,
+    uint8_t flags,
+    struct vrtd_design_write_result *result_out
+)
+{
+    return vrtd_design_write_file_ex(fd, dev, path, required_shell, uuid, flags, NULL,
+                                     result_out);
 }
 
 enum vrtd_ret vrtd_set_shell_state(

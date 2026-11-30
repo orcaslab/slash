@@ -72,6 +72,10 @@ const char *Error::what() const noexcept {
     case VRTD_RET_DEVICE_UNHEALTHY:
         return "The card must be reset before it can be programmed (see the vrtd log)";
 
+    case VRTD_RET_RM_LIVE:
+        return "The loaded design is not known to be drained; not replacing it (see the vrtd "
+               "log; VRT_REPLACE_LIVE_RM=1 forces the write)";
+
     default:
         return "Unknown error";
     }

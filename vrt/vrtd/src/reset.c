@@ -498,6 +498,8 @@ uint16_t reset_with_ami_partition_progress(
         struct device *new_device = devices->d[i];
         if (new_device != NULL && strcmp(new_device->pci_info.bdf, target_bdf) == 0) {
             new_device->current_shell = booted_shell;
+            /* The card booted its shell: the user region holds no design. */
+            rm_state_card_reset(&new_device->rm);
             break;
         }
     }

@@ -29,8 +29,9 @@
  *   - the transfer goes through the device's design writer on the mock QDMA
  *     (libslash "@mock"); a pipe holds a write in flight, a directory makes
  *     it fail;
- *   - the steps that act on the card (AMC check, clock park, PF2 refresh) are
- *     the test's own, through state.design_write_hw;
+ *   - the steps that act on the card (AMC check, clock park, PF2 refresh, the
+ *     loaded design's drain registers) are the test's own, through
+ *     state.design_write_hw;
  *   - hotplug requests reach libslash with no hotplug handle open
  *     (g_hotplug == NULL, checked in SetUp), so they fail with EINVAL after
  *     vrtd has done its bookkeeping;
@@ -77,6 +78,7 @@ extern "C" {
 #include "device.h"
 #include "flash_worker.h"
 #include "hotplug.h"
+#include "rm_state.h"
 #include "serve.h"
 #include "state.h"
 }
@@ -97,6 +99,23 @@ const uint8_t kDesignB[VRTD_DESIGN_UUID_LEN] = {
 
 constexpr uint64_t kDeferredWorkUsec = 20 * 1000;
 
+/* A design's drain contract: one Foldsim-style RST block and a control-path firewall. */
+constexpr uint64_t kDrainAddr = 0x0202'0000'1000ull;
+constexpr uint32_t kDrainId = 0x46525354u;
+constexpr uint64_t kFirewallAddr = 0x0202'07FF'0000ull;
+
+struct vrtd_rm_contract makeContract() {
+    struct vrtd_rm_contract c {};
+    c.firewall_addr = kFirewallAddr;
+    c.num_drain = 1;
+    c.drain[0].addr = kDrainAddr;
+    c.drain[0].id = kDrainId;
+    c.drain[0].version = VRTD_RM_DRAIN_VERSION;
+    return c;
+}
+const struct vrtd_rm_contract kContract = makeContract();
+const struct vrtd_rm_contract kNoContract {};
+
 /* ---- The card steps of a design write, as the test plays them ------------ */
 
 struct TestHw {
@@ -104,6 +123,26 @@ struct TestHw {
     std::atomic<int> parks{0};
     std::atomic<int> refreshes{0};
     std::atomic<uint16_t> refreshResult{VRTD_RET_OK};
+
+    /* The loaded design's drain block and firewall, as registers. */
+    std::atomic<uint32_t> drainId{kDrainId};
+    std::atomic<uint32_t> status{RM_DRAIN_STATUS_DRAINED};       /* before any sequence */
+    std::atomic<uint32_t> outcome{RM_DRAIN_STATUS_DONE | RM_DRAIN_STATUS_DRAINED};
+    std::atomic<uint32_t> firewall{0};
+    std::atomic<int> drains{0};
+    std::atomic<int> rmReads{0};
+
+    /* The order of the card steps: 'd' drain request, 'p' clock park. */
+    std::mutex eventsMutex;
+    std::string events;
+    void event(char e) {
+        std::lock_guard<std::mutex> lk(eventsMutex);
+        events += e;
+    }
+    std::string eventLog() {
+        std::lock_guard<std::mutex> lk(eventsMutex);
+        return events;
+    }
 };
 
 TestHw* gHw = nullptr;
@@ -118,8 +157,42 @@ bool testAmcReady(const struct device*, char* state, size_t stateLen)
 int testParkUserClock(struct device*)
 {
     gHw->parks++;
+    gHw->event('p');
     return 0;
 }
+
+int testRmRead32(struct device*, uint8_t bar, uint64_t addr, uint32_t* value)
+{
+    gHw->rmReads++;
+    if (bar != 0) {
+        return -1;
+    }
+    if (addr == kFirewallAddr + RM_FIREWALL_REG_STATUS) {
+        *value = gHw->firewall;
+    } else if (addr == kDrainAddr + RM_DRAIN_REG_ID) {
+        *value = gHw->drainId;
+    } else if (addr == kDrainAddr + RM_DRAIN_REG_STATUS) {
+        *value = gHw->status;
+    } else {
+        *value = RM_ERROR_READ_VALUE;
+    }
+    return 0;
+}
+
+/* A sequence ends at once with the configured outcome. */
+int testRmWrite32(struct device*, uint8_t bar, uint64_t addr, uint32_t value)
+{
+    if (bar != 0 || addr != kDrainAddr + RM_DRAIN_REG_CTRL || value != RM_DRAIN_CTRL_START) {
+        return -1;
+    }
+    gHw->drains++;
+    gHw->event('d');
+    const uint32_t count = RM_DRAIN_STATUS_COUNT(gHw->status.load()) + 1;
+    gHw->status = gHw->outcome.load() | (count << 16);
+    return 0;
+}
+
+void testRmSleepUs(uint32_t) {}
 
 uint16_t testRefreshPf2(struct device*)
 {
@@ -131,6 +204,9 @@ const struct design_write_hw kTestHw = {
     .amc_ready = testAmcReady,
     .park_user_clock = testParkUserClock,
     .refresh_pf2 = testRefreshPf2,
+    .rm_read32 = testRmRead32,
+    .rm_write32 = testRmWrite32,
+    .rm_sleep_us = testRmSleepUs,
 };
 
 /* ---- One client connection to the in-process daemon ----------------------- */
@@ -151,10 +227,12 @@ class Conn {
         }
     }
 
+    /* Designs carry kContract unless a test says otherwise. */
     enum vrtd_ret writeFile(const std::string& path, const uint8_t* uuid, uint8_t flags,
                             struct vrtd_design_write_result* result,
-                            uint8_t shell = VRTD_SHELL_COMPUTE) const {
-        return vrtd_design_write_file(fd_, 0, path.c_str(), shell, uuid, flags, result);
+                            uint8_t shell = VRTD_SHELL_COMPUTE,
+                            const struct vrtd_rm_contract* rm = &kContract) const {
+        return vrtd_design_write_file_ex(fd_, 0, path.c_str(), shell, uuid, flags, rm, result);
     }
 
     /* A request for a design the device holds is never transferred; any file does. */
@@ -165,8 +243,10 @@ class Conn {
     }
 
     enum vrtd_ret writeFd(int inputFd, const uint8_t* uuid, uint8_t flags,
-                          struct vrtd_design_write_result* result) const {
-        return vrtd_design_write(fd_, 0, inputFd, VRTD_SHELL_COMPUTE, uuid, flags, result);
+                          struct vrtd_design_write_result* result,
+                          const struct vrtd_rm_contract* rm = &kContract) const {
+        return vrtd_design_write_ex(fd_, 0, inputFd, VRTD_SHELL_COMPUTE, uuid, flags, rm,
+                                    result);
     }
 
     enum vrtd_ret forget() const { return vrtd_forget_design(fd_, 0); }
@@ -290,6 +370,8 @@ class DesignWriteServeTest : public ::testing::Test {
         ASSERT_NE(dev->design_writer, nullptr);
         std::strncpy(dev->pci_info.bdf, "0000:00:00", sizeof(dev->pci_info.bdf) - 1);
         dev->current_shell = VRTD_SHELL_COMPUTE;
+        /* The user region holds no design, as after vrtd reset the card into its shell. */
+        rm_state_card_reset(&dev->rm);
         ASSERT_EQ(device_ptr_array_push(&state.devices, dev), 0);
 
         tmpDir = makeTempDir("vrtd-serve-test");
@@ -306,8 +388,12 @@ class DesignWriteServeTest : public ::testing::Test {
         ASSERT_EQ(listen(listenFd, 8), 0);
     }
 
-    /* The design the board holds when the daemon starts serving. */
-    void preload(const uint8_t* uuid) { std::memcpy(dev->design.uuid, uuid, VRTD_DESIGN_UUID_LEN); }
+    /* The design the board holds when the daemon starts serving: one vrtd wrote, with kContract. */
+    void preload(const uint8_t* uuid, const struct vrtd_rm_contract* rm = &kContract) {
+        std::memcpy(dev->design.uuid, uuid, VRTD_DESIGN_UUID_LEN);
+        rm_state_write_begin(&dev->rm, rm, false);
+        rm_state_write_completed(&dev->rm, false);
+    }
 
     void startServer() {
         std::promise<bool> ready;
@@ -651,10 +737,17 @@ TEST_F(DesignWriteServeTest, Pf2RefreshFailureLeavesTheDesignUnknown) {
     EXPECT_EQ(info.num_holders, 1u);
     EXPECT_FALSE(onServer([this] { return dev->needs_reset; }));
 
-    /* The same vbin is written again, not skipped. */
+    /*
+     * The same vbin is written again, not skipped.  What the region holds is not
+     * confirmed, so vrtd does not drain it through a contract it cannot trust:
+     * the rewrite is refused unless forced.
+     */
     hw.refreshResult = VRTD_RET_OK;
     result = {};
-    ASSERT_EQ(alice.writeFile(pdiPath, kDesignA, 0, &result), VRTD_RET_OK);
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignA, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.rmReads, 0);
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignA, VRTD_DESIGN_WRITE_REPLACE_LIVE, &result),
+              VRTD_RET_OK);
     EXPECT_FALSE(result.skipped);
     EXPECT_TRUE(isUuid(bob.info(), kDesignA));
 }
@@ -729,9 +822,10 @@ TEST_F(DesignWriteServeTest, ClockIsLeftAloneWhenTheLastHolderLeaves) {
     ASSERT_TRUE(waitOnServer([this] { return dev->design.holders.len == 0; }));
     /*
      * A clock change resets the user region, and the design may still have
-     * transactions in flight: it keeps its clock.
+     * transactions in flight: it keeps its clock, and nothing drains it either.
      */
     EXPECT_EQ(hw.parks, 0);
+    EXPECT_EQ(hw.drains, 0);
 
     /* The design stays loaded and known after its last user left. */
     struct vrtd_design_info info = observer.info();
@@ -856,3 +950,203 @@ TEST_F(DesignWriteServeTest, HotplugForgetsOnlyAValidRequest) {
 }
 
 }  // namespace
+
+/* ---- Replacing a loaded design: the RM drain contract ----------------------------------- */
+
+TEST_F(DesignWriteServeTest, DrainsTheLoadedDesignBeforeTheClockPark) {
+    preload(kDesignA);
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_OK);
+    EXPECT_FALSE(result.skipped);
+    EXPECT_EQ(hw.drains, 1);
+    EXPECT_EQ(hw.parks, 1);
+    /* The park resets the user region: it comes after the drain, never before. */
+    EXPECT_EQ(hw.eventLog(), "dp");
+    EXPECT_TRUE(isUuid(alice.info(), kDesignB));
+    EXPECT_EQ(onServer([this] { return dev->rm.kind; }), RM_STATE_LOADED);
+}
+
+TEST_F(DesignWriteServeTest, AnIsolatedAndDrainedDesignIsNotDrainedAgain) {
+    preload(kDesignA);
+    hw.status = RM_DRAIN_STATUS_ISOLATED | RM_DRAIN_STATUS_DRAINED;
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_OK);
+    EXPECT_EQ(hw.drains, 0);
+    EXPECT_EQ(hw.eventLog(), "p");
+}
+
+TEST_F(DesignWriteServeTest, ADesignThatDoesNotDrainIsNotReplaced) {
+    preload(kDesignA);
+    hw.outcome = RM_DRAIN_STATUS_REFUSED | RM_DRAIN_STATUS_ISOLATED;  /* in flight: not drained */
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.drains, 1);
+    /* Nothing touched the clock and nothing was written: the old design is still known. */
+    EXPECT_EQ(hw.parks, 0);
+    EXPECT_TRUE(isUuid(alice.info(), kDesignA));
+    EXPECT_FALSE(onServer([this] { return dev->design.writing; }));
+}
+
+TEST_F(DesignWriteServeTest, ADesignThatRunsOnAfterItsResetIsNotReplaced) {
+    preload(kDesignA);
+    hw.outcome = RM_DRAIN_STATUS_DONE;  /* reset, but it issued requests again */
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.parks, 0);
+}
+
+TEST_F(DesignWriteServeTest, ForcingReplacesADesignThatDoesNotDrain) {
+    preload(kDesignA);
+    hw.outcome = RM_DRAIN_STATUS_REFUSED;
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignB, VRTD_DESIGN_WRITE_REPLACE_LIVE, &result),
+              VRTD_RET_OK);
+    /* The contract still ran; the user's flag decided. */
+    EXPECT_EQ(hw.drains, 1);
+    EXPECT_EQ(hw.eventLog(), "dp");
+    EXPECT_TRUE(isUuid(alice.info(), kDesignB));
+}
+
+TEST_F(DesignWriteServeTest, AKernelWithoutTheBlockIsNotDrained) {
+    preload(kDesignA);
+    hw.drainId = 0x00666f6c;  /* a kernel of the same map without the RST block */
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.drains, 0);
+    EXPECT_EQ(hw.parks, 0);
+}
+
+TEST_F(DesignWriteServeTest, ATrippedFirewallBlocksTheDrain) {
+    preload(kDesignA);
+    hw.firewall = 1u << 2;  /* a read timed out: a kernel's control port stopped answering */
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.drains, 0);
+    EXPECT_EQ(hw.parks, 0);
+}
+
+TEST_F(DesignWriteServeTest, ADesignWithoutAContractIsReplacedOnlyWhenForced) {
+    preload(kDesignA, &kNoContract);
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.rmReads, 0);
+    EXPECT_EQ(hw.parks, 0);
+
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignB, VRTD_DESIGN_WRITE_REPLACE_LIVE, &result),
+              VRTD_RET_OK);
+    EXPECT_EQ(hw.rmReads, 0);
+    EXPECT_EQ(hw.parks, 1);
+}
+
+TEST_F(DesignWriteServeTest, AnUnknownRegionIsReplacedOnlyWhenForced) {
+    /* As after a daemon start: vrtd does not know what the region holds. */
+    dev->rm = rm_state_init();
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignA, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.parks, 0);
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignA, VRTD_DESIGN_WRITE_REPLACE_LIVE, &result),
+              VRTD_RET_OK);
+    EXPECT_EQ(hw.parks, 1);
+    /* Its own contract now lets the next design replace it without forcing. */
+    ASSERT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_OK);
+    EXPECT_EQ(hw.eventLog(), "pdp");
+}
+
+TEST_F(DesignWriteServeTest, AForgetMakesTheRegionUnknown) {
+    preload(kDesignA);
+    startServer();
+    Conn alice(sockPath);
+
+    ASSERT_EQ(alice.forget(), VRTD_RET_OK);
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+    EXPECT_EQ(hw.rmReads, 0);
+}
+
+TEST_F(DesignWriteServeTest, TheSameDesignIsStillSkippedWithoutADrain) {
+    preload(kDesignA, &kNoContract);
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_design_write_result result {};
+    ASSERT_EQ(alice.request(kDesignA, 0, &result), VRTD_RET_OK);
+    EXPECT_TRUE(result.skipped);
+    EXPECT_EQ(hw.rmReads, 0);
+}
+
+TEST_F(DesignWriteServeTest, AFailedWriteLeavesTheRegionUnknown) {
+    startServer();
+    Conn alice(sockPath);
+
+    /* A directory cannot be transferred: the write fails after it was accepted. */
+    struct vrtd_design_write_result result {};
+    EXPECT_NE(alice.writeFile(tmpDir.string(), kDesignA, 0, &result), VRTD_RET_OK);
+    EXPECT_EQ(onServer([this] { return dev->rm.kind; }), RM_STATE_UNKNOWN);
+}
+
+TEST_F(DesignWriteServeTest, ARequestWithoutAContractIsAcceptedAndRecordsNone) {
+    startServer();
+    Conn alice(sockPath);
+
+    /* What a client built before the drain contract sends: up to the UUID. */
+    struct __attribute__((packed)) {
+        uint32_t dev_number;
+        uint8_t required_shell;
+        uint8_t flags;
+        uint8_t uuid[VRTD_DESIGN_UUID_LEN];
+    } v1Req = {0, VRTD_SHELL_COMPUTE, 0, {}};
+    static_assert(sizeof(v1Req) == VRTD_REQ_DESIGN_WRITE_V1_SIZE);
+    std::memcpy(v1Req.uuid, kDesignA, VRTD_DESIGN_UUID_LEN);
+    int pdiFd = open(pdiPath.c_str(), O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(pdiFd, 0);
+    struct vrtd_resp_design_write resp {};
+    EXPECT_EQ(vrtd_raw_request(alice.fd(), VRTD_REQ_DESIGN_WRITE, &v1Req, sizeof(v1Req),
+                               &resp, sizeof(resp), nullptr, &pdiFd),
+              VRTD_RET_OK);
+    close(pdiFd);
+    EXPECT_TRUE(isUuid(alice.info(), kDesignA));
+    EXPECT_EQ(onServer([this] { return dev->rm.kind; }), RM_STATE_LOADED);
+    EXPECT_EQ(onServer([this] { return (int)dev->rm.contract.num_drain; }), 0);
+
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignB, 0, &result), VRTD_RET_RM_LIVE);
+}
+
+TEST_F(DesignWriteServeTest, AnInvalidContractIsRejected) {
+    startServer();
+    Conn alice(sockPath);
+
+    struct vrtd_rm_contract bad = kContract;
+    bad.drain[0].addr = kDrainAddr + 4;  /* not 16-byte aligned */
+    struct vrtd_design_write_result result {};
+    EXPECT_EQ(alice.writeFile(pdiPath, kDesignA, 0, &result, VRTD_SHELL_COMPUTE, &bad),
+              VRTD_RET_INVALID_ARGUMENT);
+    EXPECT_EQ(hw.parks, 0);
+}
