@@ -27,6 +27,9 @@ module tb_ctl_firewall;
   localparam logic [63:0] FW_VERSION = FW + 'h010;
   localparam logic [63:0] FW_MAX_RD  = FW + 'h030;
   localparam logic [63:0] FW_MAX_AR  = FW + 'h038;
+  // The 16-byte blocks of the firewall window that hold PG293 registers: status/soft/unblock,
+  // version, and the five MI-side wait limits (0x030-0x040).
+  localparam logic [11:0] FW_BLOCKS [4] = '{12'h000, 12'h010, 12'h030, 12'h040};
 
   localparam logic [1:0] OKAY = 2'b00, SLVERR = 2'b10, DECERR = 2'b11;
 
@@ -149,6 +152,41 @@ module tb_ctl_firewall;
       begin
         #(HOST_CTO_NS * 1000.0);
         $display("[%0t ns] FAIL  write 0x%0h got no response in %0.0f ns", $time / 1000, addr, HOST_CTO_NS);
+        $display("TEST FAILED");
+        $finish;
+      end
+    join_any
+    disable fork;
+    lat_ns = ($realtime - t0) / 1000.0;
+  endtask
+
+  // An INCR burst of `beats` 32-bit beats, as the NSU issues for a host access wider than
+  // one word. Returns every beat's data and response; checks RLAST on the last beat only.
+  task automatic host_read_burst(input logic [63:0] addr, input int beats,
+                                 output logic [31:0] data[4], output logic [1:0] resp[4],
+                                 output real lat_ns);
+    realtime t0;
+    @(posedge static_clk);
+    t0 = $realtime;
+    S_HOST_araddr <= addr; S_HOST_arlen <= beats - 1; S_HOST_arvalid <= 1; S_HOST_rready <= 1;
+    fork
+      begin
+        do @(posedge static_clk); while (!S_HOST_arready);
+        S_HOST_arvalid <= 0;
+        for (int b = 0; b < beats; b++) begin
+          while (!S_HOST_rvalid) @(posedge static_clk);
+          data[b] = S_HOST_rdata; resp[b] = S_HOST_rresp;
+          if (S_HOST_rlast != (b == beats - 1)) begin
+            $display("FAIL rlast %0d on beat %0d of %0d", S_HOST_rlast, b, beats); errors++;
+          end
+          @(posedge static_clk);
+        end
+        S_HOST_rready <= 0; S_HOST_arlen <= 0;
+      end
+      begin
+        #(HOST_CTO_NS * 1000.0);
+        $display("[%0t ns] FAIL  burst read 0x%0h got no response in %0.0f ns: host completion timeout",
+                 $time / 1000, addr, HOST_CTO_NS);
         $display("TEST FAILED");
         $finish;
       end
@@ -314,6 +352,49 @@ module tb_ctl_firewall;
     $display("[%0t ns] INFO  status afterwards 0x%08h", $time / 1000, s);
     unblock();
     read_ok(KA + 'h10, 32'hCAFE_F00D, "KA after drain");
+
+    $display("== T11 every word of the firewall's 16-byte register blocks answers OKAY (v80-hw-decerr rule)");
+    // On the V80 a host access can reach a 16-byte block as a whole: a block where any word
+    // decodes to an error fails every word of it. The window's blocks that hold registers must
+    // therefore answer on all four words.
+    foreach (FW_BLOCKS[i]) begin
+      for (int w = 0; w < 4; w++) begin
+        host_read(FW + FW_BLOCKS[i] + 4 * w, d, r, ns);
+        check(r == OKAY && ns < 1000.0,
+              $sformatf("firewall word 0x%03h: %s in %0.0f ns", FW_BLOCKS[i] + 4 * w, rs(r), ns));
+      end
+    end
+    status(s);
+    check(s == 0, $sformatf("reading the whole window trips nothing (0x%08h)", s));
+
+    $display("== T12 multi-beat host reads (as the NSU issues a 64-bit or 128-bit access)");
+    begin
+      logic [31:0] bd[4]; logic [1:0] br[4];
+      foreach (FW_BLOCKS[i]) begin
+        host_read_burst(FW + FW_BLOCKS[i], 4, bd, br, ns);
+        check(br[0] == OKAY && br[1] == OKAY && br[2] == OKAY && br[3] == OKAY && ns < 2000.0,
+              $sformatf("firewall block 0x%03h as one 4-beat burst: %s %s %s %s in %0.0f ns",
+                        FW_BLOCKS[i], rs(br[0]), rs(br[1]), rs(br[2]), rs(br[3]), ns));
+      end
+      host_read_burst(KA + 'h100, 4, bd, br, ns);
+      check(br[0] == OKAY && br[1] == OKAY && br[2] == OKAY && br[3] == OKAY &&
+              bd[0] == 32'h1000_0040 && bd[3] == 32'h1000_0043 && ns < 2000.0,
+            $sformatf("KA 4-beat burst: 0x%08h..0x%08h %s..%s in %0.0f ns", bd[0], bd[3], rs(br[0]), rs(br[3]), ns));
+      host_read_burst(KB + 'h20, 2, bd, br, ns);
+      check(br[0] == OKAY && br[1] == OKAY && bd[0] == 32'h1000_0008 && bd[1] == 32'h1000_0009,
+            $sformatf("KB 2-beat burst (64-bit access): 0x%08h 0x%08h %s %s", bd[0], bd[1], rs(br[0]), rs(br[1])));
+      kb_mode = HANG_R;
+      host_read_burst(KB + 'h20, 4, bd, br, ns);
+      check(br[0] == SLVERR && br[1] == SLVERR && br[2] == SLVERR && br[3] == SLVERR && ns < 10000.0,
+            $sformatf("KB hung, 4-beat burst: %s %s %s %s after %0.0f ns (limit %0.0f ns + beats)",
+                      rs(br[0]), rs(br[1]), rs(br[2]), rs(br[3]), ns, TIMEOUT_NS));
+      status(s);
+      check(s != 0, $sformatf("burst trip recorded (0x%08h)", s));
+      kb_mode = NORMAL;
+      repeat (50) @(posedge static_clk);
+      unblock();
+      read_ok(KB + 'h20, 32'h1000_0008, "KB after the burst trip");
+    end
 
     $display("== T10 back-to-back traffic after all of the above");
     for (int i = 0; i < 8; i++) begin
