@@ -39,6 +39,7 @@
 #include <thread>
 #include <vrtd/bar.hpp>
 
+#include <vrt/parser/rm_contract.hpp>
 #include <vrt/utils/filesystem_cache.hpp>
 
 namespace vrt {
@@ -128,6 +129,14 @@ vrtd::ShellType toVrtdShellType(ShellType shellType) {
 // even if the device already holds it.
 bool forceProgramRequested() {
     const char* value = std::getenv("VRT_FORCE_PROGRAM");
+    return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
+}
+
+// VRT_REPLACE_LIVE_RM, when non-empty and not "0", asks vrtd to write the design
+// even if the one the device holds is not known to be drained (VRTD_RET_RM_LIVE).
+// The user's decision: see docs/howto/rm-drain-contract.rst.
+bool replaceLiveRequested() {
+    const char* value = std::getenv("VRT_REPLACE_LIVE_RM");
     return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
 }
 
@@ -416,7 +425,15 @@ vrtd::DesignWriteResult Device::programDevice() {
     // All PDIs of the vbin are one design: they carry the same UUID, and
     // vrtd records the design as loaded once the last one is written.
     const DesignUuid uuid = vrtbin.getUuid();
-    const uint8_t forceFlag = forceProgramRequested() ? vrtd::DesignWriteForce : 0;
+    const uint8_t forceFlag = (forceProgramRequested() ? vrtd::DesignWriteForce : 0) |
+                              (replaceLiveRequested() ? vrtd::DesignWriteReplaceLive : 0);
+    const vrtd_rm_contract rm = readRmContract(systemMap, bar);
+    utils::Logger::log(utils::LogLevel::INFO, __PRETTY_FUNCTION__,
+                       "Design declares {} drain block(s){}", static_cast<unsigned>(rm.num_drain),
+                       rm.firewall_addr != 0 ? " and a control-path firewall" : "");
+    if (!vrtdSession) {
+        throw std::runtime_error("vrtd session not initialized");
+    }
 
     vrtd::DesignWriteResult result;
     for (std::size_t i = 0; i < pdiPaths.size(); ++i) {
@@ -426,7 +443,9 @@ vrtd::DesignWriteResult Device::programDevice() {
 
         utils::Logger::log(utils::LogLevel::INFO, __PRETTY_FUNCTION__,
                            "Programming PDI via vrtd design writer {}", pdi);
-        result = getVrtdDevice().designWriteFile(pdi, toVrtdShellType(requiredShell), uuid, flags);
+        result = vrtdSession->designWriteFileWithContract(getVrtdDevice(), pdi,
+                                                          toVrtdShellType(requiredShell),
+                                                          uuid, flags, rm);
         if (result.skipped) {
             // vrtd decides on the first PDI; the rest of the design is there too.
             utils::Logger::log(utils::LogLevel::INFO, __PRETTY_FUNCTION__,
