@@ -25,6 +25,9 @@
     <Name>{{ k.name }}</Name>
     <BaseAddress>{{ k.base_addr }}</BaseAddress>
     <Range>{{ k.range }}</Range>
+{% if k.drain is defined %}
+    <Drain offset="{{ k.drain.offset }}" id="{{ k.drain.id }}" version="{{ k.drain.version }}" />
+{% endif %}
 {% for r in k.registers %}
     <register offset="{{ r.offset }}" name="{{ r.name }}" access="{{ r.access }}" description="{{ r.description }}" range="{{ r.range }}" />
 {% endfor %}

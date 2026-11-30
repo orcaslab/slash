@@ -167,6 +167,14 @@ Connectivity Configuration Format:
       ingress units in SLR0 and SLR1 (MEM_SLR2 = MEM): bind a master to the pool
       of the SLR its logic sits in, so HBM traffic crosses dies on the NoC.
 
+    drain=<inst>:<offset>:<id>
+      Example: drain=foldsim_afu_0:0x1000:0x46525354
+      Declares that the kernel implements the SLASH RM drain contract: a 32-byte
+      drain-then-reset block at <offset> in its AXI-Lite window whose first word
+      reads <id>. vrtd drains and resets the kernel through it before it writes
+      another design over this one; without it, vrtd refuses to replace the
+      design unless the user forces it (docs/howto/rm-drain-contract.rst).
+
   [clock]  - Specify per-kernel clock frequencies (can be repeated)
     krnl=<instance_name>
     freqhz=<frequency_in_hz>

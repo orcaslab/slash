@@ -23,3 +23,4 @@ Task-oriented recipes for common operations.
    migrate-from-xrt
    use-rtl-kernels
    diagnose-host-resets
+   rm-drain-contract
