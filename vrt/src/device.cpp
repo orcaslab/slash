@@ -345,32 +345,49 @@ void Device::parseSystemMap() {
         barHandle = vrtdDevice->getBar(bar);
     }
 
-    auto firewallBase = parser.getFirewallBase();
-    if (barHandle.has_value() && firewallBase.has_value()) {
-        firewall = std::make_shared<Firewall>(*barHandle, *firewallBase);
+    // The firewall is registered against the BAR rather than held here: Device and Kernel
+    // layouts are part of libvrt's ABI. An image without one clears an older image's.
+    if (barHandle.has_value()) {
+        auto firewallBase = parser.getFirewallBase();
+        if (firewallBase.has_value()) {
+            Firewall::attach(*barHandle, *firewallBase);
+        } else {
+            Firewall::detach(*barHandle);
+        }
     }
 
     for (auto&kernel : kernels) {
         kernel.second.setPlatform(platform);
         kernel.second.setVrtdBar(barHandle);
         kernel.second.setServer(zmqServer);
-        kernel.second.setFirewall(firewall);
     }
     this->qdmaConnections = parser.getQdmaConnections();
 }
 
-bool Device::hasFirewall() const { return firewall != nullptr; }
+std::shared_ptr<Firewall> Device::findFirewall() const {
+    if (platform != Platform::HARDWARE || !vrtdDevice.has_value()) {
+        return nullptr;
+    }
+    return Firewall::forBar(vrtdDevice->getBar(bar));
+}
+
+bool Device::hasFirewall() const { return findFirewall() != nullptr; }
 
 uint32_t Device::getFirewallStatus() {
+    auto firewall = findFirewall();
     if (!firewall) {
         throw std::runtime_error("This image has no control-path firewall");
     }
     return firewall->getStatus();
 }
 
-bool Device::isFirewallTripped() { return firewall && firewall->isTripped(); }
+bool Device::isFirewallTripped() {
+    auto firewall = findFirewall();
+    return firewall && firewall->isTripped();
+}
 
 void Device::clearFirewall() {
+    auto firewall = findFirewall();
     if (!firewall) {
         throw std::runtime_error("This image has no control-path firewall");
     }

@@ -185,15 +185,6 @@ void XMLParser::parseXML() {
                 throw std::runtime_error("Unknown shell type");
             }
         } else if (kernelNode->type == XML_ELEMENT_NODE &&
-                   xmlStrcmp(kernelNode->name, BAD_CAST "Firewall") == 0) {
-            for (xmlNode* childNode = kernelNode->children; childNode;
-                 childNode = childNode->next) {
-                if (childNode->type == XML_ELEMENT_NODE &&
-                    xmlStrcmp(childNode->name, BAD_CAST "BaseAddress") == 0) {
-                    this->firewallBase = parseU64(getNodeContent(childNode));
-                }
-            }
-        } else if (kernelNode->type == XML_ELEMENT_NODE &&
                    xmlStrcmp(kernelNode->name, BAD_CAST "Qdma") == 0) {
             std::string kernelName, qdmaStream, syncTypeStr;
             uint32_t qid;
@@ -222,7 +213,26 @@ uint64_t XMLParser::getClockFrequency() { return this->clockFrequency; }
 
 Platform XMLParser::getPlatform() { return this->platform; }
 
-std::optional<uint64_t> XMLParser::getFirewallBase() { return this->firewallBase; }
+// Read from the parsed document on demand: XMLParser's layout is part of libvrt's ABI, so
+// this information gets no member of its own.
+std::optional<uint64_t> XMLParser::getFirewallBase() {
+    if (this->document == nullptr) {
+        return std::nullopt;
+    }
+    xmlNode* root = xmlDocGetRootElement(this->document);
+    for (xmlNode* node = root ? root->children : nullptr; node; node = node->next) {
+        if (node->type != XML_ELEMENT_NODE || xmlStrcmp(node->name, BAD_CAST "Firewall") != 0) {
+            continue;
+        }
+        for (xmlNode* child = node->children; child; child = child->next) {
+            if (child->type == XML_ELEMENT_NODE &&
+                xmlStrcmp(child->name, BAD_CAST "BaseAddress") == 0) {
+                return parseU64(getNodeContent(child));
+            }
+        }
+    }
+    return std::nullopt;
+}
 
 ShellType XMLParser::getShellType() { return this->shellType; }
 

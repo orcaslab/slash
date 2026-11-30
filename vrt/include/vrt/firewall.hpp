@@ -121,6 +121,24 @@ class Firewall {
         return value == ERROR_READ_VALUE || value == FIREWALL_READ_VALUE;
     }
 
+    /**
+     * @brief Records that the image on @p bar has a firewall at @p baseAddr.
+     *
+     * Firewalls are kept in a registry keyed by the BAR's physical address instead of in
+     * Device or Kernel, whose layouts are part of libvrt's ABI.
+     */
+    static void attach(const vrtd::Bar& bar, uint64_t baseAddr);
+
+    /**
+     * @brief Records that the image on @p bar has no firewall.
+     */
+    static void detach(const vrtd::Bar& bar);
+
+    /**
+     * @brief The firewall of the image on @p bar, or nullptr if it has none.
+     */
+    static std::shared_ptr<Firewall> forBar(const vrtd::Bar& bar);
+
    private:
     uint32_t readReg(uint32_t offset);
     void writeReg(uint32_t offset, uint32_t value);

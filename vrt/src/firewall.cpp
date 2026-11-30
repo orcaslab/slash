@@ -28,6 +28,7 @@
 #include <vrt/utils/logger.hpp>
 
 #include <chrono>
+#include <map>
 #include <sstream>
 #include <thread>
 
@@ -65,6 +66,33 @@ constexpr int kMaxClearRounds = 4;
 }  // namespace
 
 Firewall::Firewall(const vrtd::Bar& bar, uint64_t baseAddr) : bar(bar), baseAddr(baseAddr) {}
+
+namespace {
+std::mutex registryMutex;
+std::map<uint64_t, std::shared_ptr<Firewall>>& registry() {
+    static std::map<uint64_t, std::shared_ptr<Firewall>> firewalls;
+    return firewalls;
+}
+}  // namespace
+
+void Firewall::attach(const vrtd::Bar& bar, uint64_t baseAddr) {
+    std::lock_guard<std::mutex> lock(registryMutex);
+    auto& slot = registry()[bar.getStartAddress()];
+    if (!slot || slot->baseAddr != baseAddr) {
+        slot = std::make_shared<Firewall>(bar, baseAddr);
+    }
+}
+
+void Firewall::detach(const vrtd::Bar& bar) {
+    std::lock_guard<std::mutex> lock(registryMutex);
+    registry().erase(bar.getStartAddress());
+}
+
+std::shared_ptr<Firewall> Firewall::forBar(const vrtd::Bar& bar) {
+    std::lock_guard<std::mutex> lock(registryMutex);
+    auto it = registry().find(bar.getStartAddress());
+    return it == registry().end() ? nullptr : it->second;
+}
 
 size_t Firewall::barOffset(uint32_t offset) {
     if (!barFile || barFile->isClosed()) {

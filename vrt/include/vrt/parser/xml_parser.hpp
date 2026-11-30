@@ -50,7 +50,6 @@ class XMLParser {
     Platform platform;                            ///< The platform of the device.
     ShellType shellType;                          ///< The required hardware shell type.
     std::vector<QdmaConnection> qdmaConnections;  ///< Vector of QDMA connections.
-    std::optional<uint64_t> firewallBase;         ///< Control-path firewall registers, if any.
 
    public:
     /**

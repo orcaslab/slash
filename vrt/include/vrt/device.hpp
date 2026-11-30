@@ -113,7 +113,6 @@ class Device {
     std::vector<QdmaIntf*> qdmaIntfs;                           ///< Vector of QDMA interfaces for streaming
     std::shared_ptr<vrtd::Session> vrtdSession;                 ///< vrtd session for hardware access
     std::optional<vrtd::Device> vrtdDevice;                     ///< vrtd device handle (requires session)
-    std::shared_ptr<Firewall> firewall;                         ///< Control-path firewall, if any
     std::thread runtimeThread;                                  ///< sw_emu/sim runtime launcher thread
     bool cleanupDone = false;                                   ///< Guard to make cleanup idempotent
    public:
@@ -236,6 +235,11 @@ class Device {
      * @brief Gets the QDMA streaming interfaces.
      */
     std::vector<QdmaIntf*> getQdmaInterfaces();
+
+    /**
+     * @brief The firewall registered for this device's BAR, or nullptr.
+     */
+    std::shared_ptr<Firewall> findFirewall() const;
 
     /**
      * @brief True if the image routes kernel register accesses through a firewall.
