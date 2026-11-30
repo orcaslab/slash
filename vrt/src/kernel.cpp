@@ -118,9 +118,20 @@ uint32_t Kernel::read(uint32_t offset) {
         auto& barFile = getOrOpenBarFile();
         const uint64_t absoluteAddr = baseAddr + static_cast<uint64_t>(offset);
         uint64_t barOffset = resolveBarOffset(absoluteAddr, sizeof(uint32_t), barFile.getLen());
-        auto ptr = barFile.getPtr<uint32_t>(vrtd::BarFile::Direction::Read,
-                                            static_cast<size_t>(barOffset));
-        return *ptr;
+        uint32_t value;
+        {
+            auto ptr = barFile.getPtr<uint32_t>(vrtd::BarFile::Direction::Read,
+                                                static_cast<size_t>(barOffset));
+            value = *ptr;
+        }
+        // A read the firewall rejected comes back as all ones. Only then is it worth
+        // the extra MMIO to tell a rejected read from a register that holds that value.
+        if (firewall && Firewall::isErrorReadValue(value)) {
+            std::ostringstream ctx;
+            ctx << "Reading kernel '" << name << "' at offset 0x" << std::hex << offset;
+            firewall->check(ctx.str());
+        }
+        return value;
     } else if (platform == Platform::EMULATION) {
         return server->readRegister(name, offset);
     } else if (platform == Platform::SIMULATION) {
@@ -132,6 +143,8 @@ uint32_t Kernel::read(uint32_t offset) {
 void Kernel::setVrtdBar(const std::optional<vrtd::Bar>& bar) { this->vrtdBar = bar; }
 
 void Kernel::setServer(std::shared_ptr<ZmqServer> server) { this->server = server; }
+
+void Kernel::setFirewall(std::shared_ptr<Firewall> firewall) { this->firewall = firewall; }
 
 void Kernel::setFunctionalArgs(const std::vector<FunctionalArg>& args) {
     functionalArgs = args;
@@ -431,7 +444,12 @@ void Kernel::wait() {
         return;
     }
     // ap_ctrl_hs: wait for ap_done (CTRL[1]) instead of checking exact control word values.
-    while ((read(0x00) & 0x2u) == 0u) {
+    // A tripped read side makes read() throw. A tripped write side only drops writes, so
+    // the start may never have arrived: look at the firewall now and then while polling.
+    for (uint32_t polls = 1; (read(0x00) & 0x2u) == 0u; ++polls) {
+        if (firewall && (polls % 4096u) == 0u) {
+            firewall->check("Waiting for kernel '" + name + "'");
+        }
     }
 }
 

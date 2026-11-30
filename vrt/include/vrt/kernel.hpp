@@ -42,6 +42,7 @@
 #include <vector>
 
 #include <vrt/allocator/allocator.hpp>
+#include <vrt/firewall.hpp>
 #include <vrt/register/register.hpp>
 #include <vrt/utils/logger.hpp>
 #include <vrt/utils/platform.hpp>
@@ -89,6 +90,7 @@ class Kernel {
     /// non-copyable and Kernel currently uses defaulted copy semantics.
     /// TODO: Consider making Kernel move-only and using unique_ptr instead.
     std::shared_ptr<vrtd::BarFile> vrtdBarFile;
+    std::shared_ptr<Firewall> firewall;        ///< Control-path firewall, if the image has one
 
     vrtd::BarFile& getOrOpenBarFile();
     std::vector<std::string> emuCallArgKinds;  ///< Optional EMU arg kind metadata from emu_manifest.json
@@ -234,6 +236,12 @@ class Kernel {
      * @param server The ZeroMQ server handle.
      */
     void setServer(std::shared_ptr<ZmqServer> server);
+
+    /**
+     * @brief Sets the control-path firewall that guards this kernel's register accesses.
+     * @param firewall The device's firewall, or nullptr if the image has none.
+     */
+    void setFirewall(std::shared_ptr<Firewall> firewall);
 
     /**
      * @brief Writes a value to a register.

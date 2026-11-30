@@ -113,6 +113,7 @@ class Device {
     std::vector<QdmaIntf*> qdmaIntfs;                           ///< Vector of QDMA interfaces for streaming
     std::shared_ptr<vrtd::Session> vrtdSession;                 ///< vrtd session for hardware access
     std::optional<vrtd::Device> vrtdDevice;                     ///< vrtd device handle (requires session)
+    std::shared_ptr<Firewall> firewall;                         ///< Control-path firewall, if any
     std::thread runtimeThread;                                  ///< sw_emu/sim runtime launcher thread
     bool cleanupDone = false;                                   ///< Guard to make cleanup idempotent
    public:
@@ -235,6 +236,26 @@ class Device {
      * @brief Gets the QDMA streaming interfaces.
      */
     std::vector<QdmaIntf*> getQdmaInterfaces();
+
+    /**
+     * @brief True if the image routes kernel register accesses through a firewall.
+     */
+    bool hasFirewall() const;
+
+    /**
+     * @brief Reads the control-path firewall's raw fault status register.
+     */
+    uint32_t getFirewallStatus();
+
+    /**
+     * @brief True if the control-path firewall has tripped and blocks kernel accesses.
+     */
+    bool isFirewallTripped();
+
+    /**
+     * @brief Unblocks the control-path firewall after a trip.
+     */
+    void clearFirewall();
 };
 }  // namespace impl
 
@@ -334,6 +355,34 @@ class Device {
      * @brief Gets the platform.
      */
     Platform getPlatform() { return handle->getPlatform(); }
+
+    /**
+     * @brief True if the image routes kernel register accesses through a firewall.
+     *
+     * Images linked for the compute shell answer a hung kernel's register access with
+     * an error instead of leaving the host's PCIe read without a completion.
+     */
+    bool hasFirewall() const { return handle->hasFirewall(); }
+
+    /**
+     * @brief Reads the control-path firewall's raw fault status register (PG293 layout).
+     * @throws std::runtime_error if the image has no firewall.
+     */
+    uint32_t getFirewallStatus() { return handle->getFirewallStatus(); }
+
+    /**
+     * @brief True if the control-path firewall has tripped and blocks kernel accesses.
+     */
+    bool isFirewallTripped() { return handle->isFirewallTripped(); }
+
+    /**
+     * @brief Unblocks the control-path firewall after a trip.
+     *
+     * Only useful once the kernel has recovered or been reset; a kernel that is still
+     * hung trips it again on its next access. Reprogramming the device also resets it.
+     * @throws FirewallError if the firewall does not stay clear.
+     */
+    void clearFirewall() { handle->clearFirewall(); }
 
     /**
      * @brief Allocate host memory a kernel's AXI master can reach.

@@ -185,6 +185,15 @@ void XMLParser::parseXML() {
                 throw std::runtime_error("Unknown shell type");
             }
         } else if (kernelNode->type == XML_ELEMENT_NODE &&
+                   xmlStrcmp(kernelNode->name, BAD_CAST "Firewall") == 0) {
+            for (xmlNode* childNode = kernelNode->children; childNode;
+                 childNode = childNode->next) {
+                if (childNode->type == XML_ELEMENT_NODE &&
+                    xmlStrcmp(childNode->name, BAD_CAST "BaseAddress") == 0) {
+                    this->firewallBase = parseU64(getNodeContent(childNode));
+                }
+            }
+        } else if (kernelNode->type == XML_ELEMENT_NODE &&
                    xmlStrcmp(kernelNode->name, BAD_CAST "Qdma") == 0) {
             std::string kernelName, qdmaStream, syncTypeStr;
             uint32_t qid;
@@ -212,6 +221,8 @@ std::map<std::string, Kernel> XMLParser::getKernels() { return kernels; }
 uint64_t XMLParser::getClockFrequency() { return this->clockFrequency; }
 
 Platform XMLParser::getPlatform() { return this->platform; }
+
+std::optional<uint64_t> XMLParser::getFirewallBase() { return this->firewallBase; }
 
 ShellType XMLParser::getShellType() { return this->shellType; }
 

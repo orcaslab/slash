@@ -345,12 +345,36 @@ void Device::parseSystemMap() {
         barHandle = vrtdDevice->getBar(bar);
     }
 
+    auto firewallBase = parser.getFirewallBase();
+    if (barHandle.has_value() && firewallBase.has_value()) {
+        firewall = std::make_shared<Firewall>(*barHandle, *firewallBase);
+    }
+
     for (auto&kernel : kernels) {
         kernel.second.setPlatform(platform);
         kernel.second.setVrtdBar(barHandle);
         kernel.second.setServer(zmqServer);
+        kernel.second.setFirewall(firewall);
     }
     this->qdmaConnections = parser.getQdmaConnections();
+}
+
+bool Device::hasFirewall() const { return firewall != nullptr; }
+
+uint32_t Device::getFirewallStatus() {
+    if (!firewall) {
+        throw std::runtime_error("This image has no control-path firewall");
+    }
+    return firewall->getStatus();
+}
+
+bool Device::isFirewallTripped() { return firewall && firewall->isTripped(); }
+
+void Device::clearFirewall() {
+    if (!firewall) {
+        throw std::runtime_error("This image has no control-path firewall");
+    }
+    firewall->clear();
 }
 
 Kernel Device::getKernel(const std::string& name) {

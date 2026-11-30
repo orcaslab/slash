@@ -274,3 +274,40 @@ TEST_F(XMLParserTest, ParseKernelConnections) {
     auto kernels = parser.getKernels();
     ASSERT_EQ(kernels.count("k"), 1u);
 }
+
+TEST_F(XMLParserTest, ParseFirewall) {
+    auto path = writeXml(R"(<?xml version="1.0"?>
+<SystemMap>
+  <Platform>Hardware</Platform>
+  <ShellType>compute</ShellType>
+  <Firewall>
+    <BaseAddress>0x20207ff0000</BaseAddress>
+    <Range>0x1000</Range>
+  </Firewall>
+  <Kernel>
+    <Name>k</Name>
+    <BaseAddress>0x20200000000</BaseAddress>
+    <Range>0x10000</Range>
+  </Kernel>
+</SystemMap>)");
+    vrt::XMLParser parser(path);
+    parser.parseXML();
+    ASSERT_TRUE(parser.getFirewallBase().has_value());
+    EXPECT_EQ(*parser.getFirewallBase(), 0x20207ff0000u);
+    EXPECT_EQ(parser.getKernels().count("k"), 1u);
+}
+
+TEST_F(XMLParserTest, NoFirewallInOlderImages) {
+    auto path = writeXml(R"(<?xml version="1.0"?>
+<SystemMap>
+  <Platform>Hardware</Platform>
+  <Kernel>
+    <Name>k</Name>
+    <BaseAddress>0x20200000000</BaseAddress>
+    <Range>0x10000</Range>
+  </Kernel>
+</SystemMap>)");
+    vrt::XMLParser parser(path);
+    parser.parseXML();
+    EXPECT_FALSE(parser.getFirewallBase().has_value());
+}

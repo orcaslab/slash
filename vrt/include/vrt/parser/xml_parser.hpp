@@ -26,6 +26,7 @@
 
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,7 @@ class XMLParser {
     Platform platform;                            ///< The platform of the device.
     ShellType shellType;                          ///< The required hardware shell type.
     std::vector<QdmaConnection> qdmaConnections;  ///< Vector of QDMA connections.
+    std::optional<uint64_t> firewallBase;         ///< Control-path firewall registers, if any.
 
    public:
     /**
@@ -98,6 +100,12 @@ class XMLParser {
      * @return The vector of QDMA connections.
      */
     std::vector<QdmaConnection> getQdmaConnections();
+
+    /**
+     * @brief Gets the address of the control-path firewall registers.
+     * @return The address, or nothing for images built without a firewall.
+     */
+    std::optional<uint64_t> getFirewallBase();
 
     /**
      * @brief Destructor for XMLParser.
