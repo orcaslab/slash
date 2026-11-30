@@ -445,8 +445,9 @@ enum vrtd_design_write_flags {
  * disconnects.  A request that would replace a design another client holds
  * fails with VRTD_RET_BUSY, and so does a request that arrives while another
  * client's write is in flight, even of the same design: the daemon does not
- * queue it.  When the last holder disconnects the daemon parks the user clock;
- * the design stays loaded.
+ * queue it.  When the last holder disconnects the design stays loaded and keeps
+ * its clock: a clock change resets the user region, and the design may still
+ * have transactions in flight.
  *
  * A skipped request leaves the design as its holders left it: kernels keep
  * their state and the clock keeps its rate.  The response says how many

@@ -54,7 +54,7 @@
  * wrote the design or was skipped because the design was already loaded.  It
  * holds the reference until it disconnects.  While a connection holds a
  * reference no other connection may replace the design with a design write.
- * When the last holder leaves, the caller parks the design's clock.
+ * When the last holder leaves, the design and its clock stay as they are.
  *
  * The references guard against design writes only.  A reset, a cfgmem
  * program and a hotplug operation are administrative requests: they are not

@@ -596,9 +596,14 @@ static int defer_conn_cleanup(struct vrtd *state, uint64_t conn_id)
 }
 
 /*
- * Drop the references a connection holds on loaded designs.  A design whose
- * last client is gone must not keep running at its own rate, so its clock is
- * parked.  While other clients still hold the design it keeps running.
+ * Drop the references a connection holds on loaded designs.
+ *
+ * The design and its clock are left as they are, even when its last client is
+ * gone: a clock change relocks the shell's clock wizard, whose lock drives the
+ * user region's reset (ap_rst_n), and a design whose client crashed or was
+ * killed may still have transactions in flight.  Resetting it blindly can leave
+ * NoC transactions unanswered.  The next design write parks the clock before it
+ * writes.
  */
 static void release_designs_for_conn_id(struct vrtd *state, uint64_t conn_id)
 {
@@ -612,13 +617,9 @@ static void release_designs_for_conn_id(struct vrtd *state, uint64_t conn_id)
             continue;
         }
 
-        /* A write in flight has parked the clock itself; leave the card alone. */
-        if (d->design_writer != NULL && design_writer_is_busy(d->design_writer)) {
-            continue;
-        }
-        LOG(LOG_INFO, "Client conn_id=%llu was the last to use the design on %s; parking its clock",
+        LOG(LOG_INFO, "Client conn_id=%llu was the last to use the design on %s; "
+            "leaving it and its clock as they are",
             (unsigned long long)conn_id, d->pci_info.bdf);
-        (void) state->design_write_hw->park_user_clock(d);
     }
 }
 

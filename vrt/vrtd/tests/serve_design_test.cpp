@@ -707,7 +707,7 @@ TEST_F(DesignWriteServeTest, DesignInUseIsNotReplaced) {
     EXPECT_EQ(hw.parks, 0);
 }
 
-TEST_F(DesignWriteServeTest, ClockIsParkedWhenTheLastHolderLeaves) {
+TEST_F(DesignWriteServeTest, ClockIsLeftAloneWhenTheLastHolderLeaves) {
     preload(kDesignA);
     startServer();
     Conn alice(sockPath);
@@ -727,7 +727,11 @@ TEST_F(DesignWriteServeTest, ClockIsParkedWhenTheLastHolderLeaves) {
 
     bob.disconnect();
     ASSERT_TRUE(waitOnServer([this] { return dev->design.holders.len == 0; }));
-    EXPECT_EQ(hw.parks, 1);
+    /*
+     * A clock change resets the user region, and the design may still have
+     * transactions in flight: it keeps its clock.
+     */
+    EXPECT_EQ(hw.parks, 0);
 
     /* The design stays loaded and known after its last user left. */
     struct vrtd_design_info info = observer.info();
@@ -735,7 +739,7 @@ TEST_F(DesignWriteServeTest, ClockIsParkedWhenTheLastHolderLeaves) {
     result = {};
     EXPECT_EQ(observer.request(kDesignA, 0, &result), VRTD_RET_OK);
     EXPECT_TRUE(result.skipped);
-    /* A sole holder after a park: the client sets the clock again. */
+    /* A sole holder of a skipped design: the client sets the clock again. */
     EXPECT_EQ(result.num_holders, 1u);
 }
 
@@ -765,7 +769,7 @@ TEST_F(DesignWriteServeTest, ReleaseWaitsForAnAsyncDeviceOp) {
         return !state.async_device_op_in_progress && dev->design.holders.len == 0;
     }));
     EXPECT_EQ(onServer([this] { return state.deferred_cleanup_conn_ids.len; }), 0u);
-    EXPECT_EQ(hw.parks, 1);
+    EXPECT_EQ(hw.parks, 0);
 }
 
 /* ---- Forgetting the loaded design ---------------------------------------------------- */
