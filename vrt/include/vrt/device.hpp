@@ -292,7 +292,10 @@ class Device {
      * @brief Constructor for Device.
      * @param bdf The Bus:Device.Function identifier.
      * @param vrtbinPath The path to the VRTBIN file.
-     * @param program Flag indicating whether to program the device.
+     * @param program Flag indicating whether to program the device. With
+     *        @c false the open is read-only on hardware: no design is written
+     *        and the user clock is left as it is (a clock change resets the
+     *        user region); call setFrequency() to set it.
      */
     Device(const std::string& bdf, const std::string& vrtbinPath, bool program = true,
            ProgramType programType = ProgramType::FLASH) : handle(new impl::Device(bdf, vrtbinPath, program, programType)) {}
