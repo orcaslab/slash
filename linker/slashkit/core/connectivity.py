@@ -91,6 +91,18 @@ class ClockBind:
 
 
 @dataclass(frozen=True)
+class DrainSpec:
+    """A kernel's drain-then-reset block (the SLASH RM drain contract, version 1).
+
+    ``offset`` is the block's offset in the kernel's AXI-Lite window and ``ident`` the value
+    its first word reads. See docs/howto/rm-drain-contract.rst.
+    """
+    inst: str
+    offset: int
+    ident: int
+
+
+@dataclass(frozen=True)
 class ClockSpec:
     inst: str
     freq_hz: int
@@ -101,6 +113,7 @@ class ConnectivityConfig:
     nk: List[NKSpec] = field(default_factory=list)
     streams: List[StreamConnect] = field(default_factory=list)
     sps: List[SpMapping] = field(default_factory=list)
+    drains: List[DrainSpec] = field(default_factory=list)
     clocks: List[ClockSpec] = field(default_factory=list)
     clock_binds: List[ClockBind] = field(default_factory=list)
     net: NetworkSpec = field(

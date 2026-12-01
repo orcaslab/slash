@@ -38,7 +38,10 @@ from slashkit.emit.hw.user_region.terminator_ctx import build_host_noc_terminato
 from slashkit.emit.hw.service_region.network_ctx import build_network_axis_context
 from slashkit.emit.hw.service_region.stream_ctx import build_stream_connect_context
 from slashkit.emit.hw.user_region.host_ctx import build_host_smartconnect_context
-from slashkit.emit.hw.user_region.addr_ctx import build_axilite_address_context
+from slashkit.emit.hw.user_region.addr_ctx import (
+    build_axilite_address_context,
+    build_ctl_firewall_context,
+)
 from slashkit.emit.hw.user_region.param_ctx import build_data_width_param_context
 from slashkit.emit.metadata.system_map_ctx import (
     build_system_map_context,
@@ -325,7 +328,12 @@ def generate_tcl(config: LinkerConfiguration) -> None:
 
     ctx = build_kernel_add_context(instances)
     ctx.update(build_data_width_param_context(instances))
-    ctx.update(build_axilite_smartconnect_context(instances))
+    if config.shell_type == ShellType.COMPUTE:
+        # Kernel control is fed from the control-path firewall, not the NoC directly.
+        ctx.update(build_axilite_smartconnect_context(
+            instances, si_bd_port="ctl_fw_cdc/M00_AXI"))
+    else:
+        ctx.update(build_axilite_smartconnect_context(instances))
     ctx.update(build_hbm_smartconnect_context(instances, bd, max_si=16))
     ctx.update(build_ddr_smartconnect_context(instances, max_si=16))
     ctx.update(build_mem_pools_context(
@@ -407,6 +415,10 @@ def generate_tcl(config: LinkerConfiguration) -> None:
         min_align=0x0001_0000,
     )
     ctx.update(axilite_ctx)
+    has_ctl_firewall = (
+        config.shell_type == ShellType.COMPUTE and bool(ctx["smartconnects"]))
+    if has_ctl_firewall:
+        ctx.update(build_ctl_firewall_context(axilite_ctx["axilite_addr"]))
     ctx["project_name"] = config.project_name
     ctx["slash_bd_name"] = f"slash_{config.project_name}"
 
@@ -432,6 +444,11 @@ def generate_tcl(config: LinkerConfiguration) -> None:
         pool_ports=ctx.get("mem_pool_ports"),
         network=getattr(cfg, "network", None),
     )
+    if has_ctl_firewall:
+        system_map_ctx["firewall"] = {
+            "base_addr": f"{ctx['ctl_firewall']['base']:#x}",
+            "range": f"{ctx['ctl_firewall']['range']:#x}",
+        }
     system_map_out = config.build_dir / "system_map.xml"
     render_template(
         template="system_map.xml",

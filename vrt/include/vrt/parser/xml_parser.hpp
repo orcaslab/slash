@@ -26,6 +26,7 @@
 
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -105,6 +106,12 @@ class XMLParser {
      * @return The vector of QDMA connections.
      */
     std::vector<QdmaConnection> getQdmaConnections();
+
+    /**
+     * @brief Gets the address of the control-path firewall registers.
+     * @return The address, or nothing for images built without a firewall.
+     */
+    std::optional<uint64_t> getFirewallBase();
 
     /**
      * @brief Destructor for XMLParser.

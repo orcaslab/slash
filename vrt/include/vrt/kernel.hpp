@@ -42,6 +42,7 @@
 #include <vector>
 
 #include <vrt/allocator/allocator.hpp>
+#include <vrt/firewall.hpp>
 #include <vrt/register/register.hpp>
 #include <vrt/utils/logger.hpp>
 #include <vrt/utils/platform.hpp>

@@ -420,6 +420,39 @@ def _format_target(domain: str, index: Optional[int]) -> str:
     return f"{dom}{index}"
 
 
+# SLASH RM drain contract, version 1: a 32-byte block of 32-bit words in the kernel's
+# AXI-Lite window: ID (+0x00), CTRL (+0x04), STATUS (+0x08), then kernel-specific words.
+DRAIN_BLOCK_BYTES = 0x20
+DRAIN_CONTRACT_VERSION = 1
+# The PCIe CPM's internal MSI-X table answers BAR offsets 0x40-0xBF of the user BAR
+# (CPM_PCIE1_PF0_MSIX_CAP_TABLE_OFFSET): registers there never reach the fabric.
+USER_BAR_BASE = 0x0202_0000_0000
+MSIX_SHADOW = (0x40, 0xC0)
+
+
+def build_drain_entry(inst: str, base_addr: int, window: int, drain: dict) -> dict:
+    """
+    The system map entry of a kernel's drain-then-reset block, checked against its window.
+    """
+    offset = int(drain["offset"])
+    ident = int(drain["ident"])
+    if offset + DRAIN_BLOCK_BYTES > window:
+        raise ValueError(
+            f"drain block of '{inst}' at {offset:#x} ({DRAIN_BLOCK_BYTES:#x} bytes) does not fit "
+            f"its AXI-Lite window of {window:#x} bytes")
+    lo = base_addr + offset - USER_BAR_BASE
+    hi = lo + DRAIN_BLOCK_BYTES
+    if lo < MSIX_SHADOW[1] and hi > MSIX_SHADOW[0]:
+        raise ValueError(
+            f"drain block of '{inst}' at BAR offset {lo:#x} overlaps 0x40-0xBF, which the "
+            f"V80's MSI-X table answers instead of the kernel")
+    return {
+        "offset": _format_hex_prefixed(offset),
+        "id": _format_hex_prefixed(ident),
+        "version": DRAIN_CONTRACT_VERSION,
+    }
+
+
 def build_system_map_context(
     instances: Dict[str, KernelInstance],
     axilite_addr: List[dict],
@@ -526,16 +559,19 @@ def build_system_map_context(
         else:
             functional_args = _build_functional_args_fallback(reg_block)
 
-        kernels.append(
-            {
-                "name": inst.name,
-                "base_addr": _format_hex(int(selected["offset"])),
-                "range": _format_hex(int(selected["range"])),
-                "registers": registers,
-                "functional_args": functional_args,
-                "connections": connections,
-            }
-        )
+        kernel_entry = {
+            "name": inst.name,
+            "base_addr": _format_hex(int(selected["offset"])),
+            "range": _format_hex(int(selected["range"])),
+            "registers": registers,
+            "functional_args": functional_args,
+            "connections": connections,
+        }
+        drain = inst.params.get("drain")
+        if drain is not None:
+            kernel_entry["drain"] = build_drain_entry(
+                inst.name, int(selected["offset"]), int(selected["range"]), drain)
+        kernels.append(kernel_entry)
 
     enabled_eth = []
     if network is not None:

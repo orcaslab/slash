@@ -159,6 +159,30 @@ def _parse_clk_value(val: str) -> ClockBind:
     return ClockBind(inst=inst.strip(), port=port.strip(), source="static_region_clk")
 
 
+def _parse_drain_value(val: str) -> DrainSpec:
+    """
+    drain=<instance>:<offset>:<id>, e.g. drain=foldsim_afu_0:0x1000:0x46525354
+    """
+    parts = [p.strip() for p in val.split(":")]
+    if len(parts) != 3 or not all(parts):
+        raise ValueError(
+            f"Invalid drain '{val}'. Expected '<instance>:<offset>:<id>'.")
+    try:
+        offset = int(parts[1], 0)
+        ident = int(parts[2], 0)
+    except ValueError as e:
+        raise ValueError(
+            f"Invalid drain '{val}': offset and id must be integers.") from e
+    if offset < 0 or offset % 16 != 0:
+        raise ValueError(
+            f"Invalid drain '{val}': the block's offset must be 16-byte aligned "
+            f"(the V80 host path decodes AXI-Lite in 16-byte blocks).")
+    if not 0 < ident <= 0xFFFFFFFF:
+        raise ValueError(
+            f"Invalid drain '{val}': the id must be a non-zero 32-bit value.")
+    return DrainSpec(inst=parts[0], offset=offset, ident=ident)
+
+
 def _parse_debug_net_value(val: str) -> DebugNetSpec:
     m = _RE_DEBUG_NET.match(val)
     if not m:
@@ -229,6 +253,9 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
                 cfg.sps.append(_parse_sp_value(line.split("=", 1)[1].strip()))
             elif line.startswith("clk="):
                 cfg.clock_binds.append(_parse_clk_value(line.split("=", 1)[1].strip()))
+            elif line.startswith("drain="):
+                cfg.drains.append(
+                    _parse_drain_value(line.split("=", 1)[1].strip()))
             elif line.startswith("shell="):
                 val = line.split("=", 1)[1].strip().lower()
                 if val not in ("compute", "service"):
@@ -378,6 +405,18 @@ def apply_config_to_instances(
             raise ValueError(
                 f"[connectivity] clk '{cb.inst}.{cb.port}' is not a clock port on kernel '{inst.kernel.name}'.")
         inst.params.setdefault("clk_bind", {})[canon_port] = cb.source
+
+    # 3b) Drain-then-reset blocks (SLASH RM drain contract): checked against the kernel's
+    #     AXI-Lite window once addresses are assigned (system_map_ctx).
+    for dr in cfg.drains:
+        if dr.inst not in instances:
+            raise KeyError(
+                f"[connectivity] drain refers to unknown instance '{dr.inst}'.")
+        if "drain" in instances[dr.inst].params:
+            raise ValueError(
+                f"[connectivity] drain given twice for instance '{dr.inst}'.")
+        instances[dr.inst].params["drain"] = {
+            "offset": dr.offset, "ident": dr.ident}
 
     # 4) Per-instance fallback: fill ONLY the missing AXI4FULL ports with MEM (round-robin later)
     for inst in instances.values():

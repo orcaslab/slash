@@ -729,11 +729,14 @@ update_compile_order -fileset sources_1
   [get_bd_pins hbm_vnoc_06/aclk0] \
   [get_bd_pins hbm_vnoc_07/aclk0] \
   [get_bd_pins qdma_slave_bridge_noc/aclk0] \
-  [get_bd_pins axi_noc_0/aclk0] \
   [get_bd_pins c_shift_ram_0/CLK]
 {% for n in mem_pool_nocs|default([]) %}
   connect_bd_net [get_bd_pins user_clk] [get_bd_pins {{ n.name }}/aclk0]
 {% endfor %}
+
+  # Host control traffic is clocked by the static region, never by the kernel
+  # clock: the NSU must keep answering while user_clk is reprogrammed or stopped.
+  connect_bd_net [get_bd_ports static_region_clk] [get_bd_pins axi_noc_0/aclk0]
 
 # === Instantiate kernel IPs ===
 {% for name, inst in instances.items() %}
@@ -755,6 +758,13 @@ connect_bd_net [get_bd_pins {{ c.src_pin }}] {{ c.dst|default('[get_bd_pins user
 {% for r in resets %}
 connect_bd_net [get_bd_pins {{ r.src_pin }}] [get_bd_pins ilreduced_logic_0/Res]
 {% endfor %}
+
+# === Host control-path firewall ===
+# Answers SLVERR for any kernel that stops responding on AXI-Lite, so host MMIO
+# can never time out on PCIe. See ctl_firewall.tcl.
+{% if smartconnects %}
+slash_ctl_firewall_create axi_noc_0/M00_AXI static_region_clk user_clk ilreduced_logic_0/Res {{ ctl_firewall.timeout_cycles }}
+{% endif %}
 
 # === SmartConnects for AXI-Lite control ===
 {% for sc in smartconnects %}
@@ -974,6 +984,10 @@ connect_bd_intf_net [get_bd_intf_pins {{ debug_axis_ila_name }}/{{ s.slot_pin }}
 {% for a in axilite_addr %}
 assign_bd_address -offset {{ "0x%012X"|format(a.offset) }} -range {{ "0x%08X"|format(a.range)  }} -target_address_space [get_bd_addr_spaces {{ a.addr_space }}] [get_bd_addr_segs {{ a.inst }}/{{ a.busif }}/{{ a.segment }}] -force
 {% endfor %}
+
+{% if smartconnects %}
+slash_ctl_firewall_assign S_AXILITE_INI {{ "0x%012X"|format(ctl_firewall.base) }}
+{% endif %}
 
 # === Assign all other addresses ===
 assign_bd_address

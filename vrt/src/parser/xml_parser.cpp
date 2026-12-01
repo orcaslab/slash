@@ -251,6 +251,27 @@ uint64_t XMLParser::getClockFrequency() { return this->clockFrequency; }
 
 Platform XMLParser::getPlatform() { return this->platform; }
 
+// Read from the parsed document on demand: XMLParser's layout is part of libvrt's ABI, so
+// this information gets no member of its own.
+std::optional<uint64_t> XMLParser::getFirewallBase() {
+    if (this->document == nullptr) {
+        return std::nullopt;
+    }
+    xmlNode* root = xmlDocGetRootElement(this->document);
+    for (xmlNode* node = root ? root->children : nullptr; node; node = node->next) {
+        if (node->type != XML_ELEMENT_NODE || xmlStrcmp(node->name, BAD_CAST "Firewall") != 0) {
+            continue;
+        }
+        for (xmlNode* child = node->children; child; child = child->next) {
+            if (child->type == XML_ELEMENT_NODE &&
+                xmlStrcmp(child->name, BAD_CAST "BaseAddress") == 0) {
+                return parseU64(getNodeContent(child));
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 ShellType XMLParser::getShellType() { return this->shellType; }
 
 DesignUuid XMLParser::getUuid() { return this->uuid; }

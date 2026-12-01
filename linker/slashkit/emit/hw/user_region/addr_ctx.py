@@ -104,3 +104,34 @@ def build_axilite_address_context(
             next_off += _align_up(rg, align)
 
     return {"axilite_addr": items}
+
+
+# Register window of the host control-path firewall (ctl_firewall.tcl), in the
+# last 64 KiB slot of the 128 MiB S_AXILITE_INI aperture, i.e. the top of the
+# user BAR.
+CTL_FIREWALL_BASE = 0x0202_07FF_0000
+CTL_FIREWALL_RANGE = 0x0000_1000
+# Wait limit in static_region_clk cycles: 5 us at its 360 MHz, far below any PCIe
+# completion timeout (the shortest range starts at 50 us).
+CTL_FIREWALL_TIMEOUT_CYCLES = 1800
+
+
+def build_ctl_firewall_context(axilite_addr: List[dict]) -> dict:
+    """
+    Context for the control-path firewall. Kernel register windows must stay
+    below the firewall's window, which the host reaches without passing through
+    any kernel.
+    """
+    for item in axilite_addr:
+        if item["offset"] + item["range"] > CTL_FIREWALL_BASE:
+            raise ValueError(
+                f"AXI-Lite window of '{item['inst']}' ({item['offset']:#x}, {item['range']:#x} bytes) "
+                f"overlaps the control-path firewall at {CTL_FIREWALL_BASE:#x}"
+            )
+    return {
+        "ctl_firewall": {
+            "base": CTL_FIREWALL_BASE,
+            "range": CTL_FIREWALL_RANGE,
+            "timeout_cycles": CTL_FIREWALL_TIMEOUT_CYCLES,
+        }
+    }
