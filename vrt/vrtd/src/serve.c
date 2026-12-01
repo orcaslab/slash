@@ -596,9 +596,14 @@ static int defer_conn_cleanup(struct vrtd *state, uint64_t conn_id)
 }
 
 /*
- * Drop the references a connection holds on loaded designs.  A design whose
- * last client is gone must not keep running at its own rate, so its clock is
- * parked.  While other clients still hold the design it keeps running.
+ * Drop the references a connection holds on loaded designs.
+ *
+ * The design and its clock are left as they are, even when its last client is
+ * gone: a clock change relocks the shell's clock wizard, whose lock drives the
+ * user region's reset (ap_rst_n), and a design whose client crashed or was
+ * killed may still have transactions in flight.  Resetting it blindly can leave
+ * NoC transactions unanswered.  The next design write drains it through its
+ * drain contract (rm_state.h) before it parks the clock.
  */
 static void release_designs_for_conn_id(struct vrtd *state, uint64_t conn_id)
 {
@@ -612,13 +617,10 @@ static void release_designs_for_conn_id(struct vrtd *state, uint64_t conn_id)
             continue;
         }
 
-        /* A write in flight has parked the clock itself; leave the card alone. */
-        if (d->design_writer != NULL && design_writer_is_busy(d->design_writer)) {
-            continue;
-        }
-        LOG(LOG_INFO, "Client conn_id=%llu was the last to use the design on %s; parking its clock",
-            (unsigned long long)conn_id, d->pci_info.bdf);
-        (void) state->design_write_hw->park_user_clock(d);
+        LOG(LOG_INFO, "Client conn_id=%llu was the last to use the design on %s; "
+            "leaving it and its clock as they are (%s, %u drain block(s))",
+            (unsigned long long)conn_id, d->pci_info.bdf, rm_state_kind_name(d->rm.kind),
+            (unsigned int)d->rm.contract.num_drain);
     }
 }
 
@@ -739,18 +741,134 @@ static int card_park_user_clock(struct device *d)
     return clock_driver_park_user_region(d->clock_driver);
 }
 
+/*
+ * A 32-bit access to the loaded design through vrtd's own mapping of a BAR, the
+ * one clients get from GET_BAR_FD.  The address is absolute in the BAR's
+ * window; the BAR maps a window aligned to its size, as libvrt assumes.
+ */
+static int card_rm_access(struct device *d, uint8_t bar, uint64_t addr, bool write,
+                          uint32_t *value)
+{
+    if (bar >= 6 || d->bar_files[bar] == NULL || d->bar_files[bar]->map == NULL) {
+        return -1;
+    }
+    struct slash_bar_file *bf = d->bar_files[bar];
+    if (bf->len == 0) {
+        return -1;
+    }
+    const uint64_t off = addr % bf->len;
+    if ((off % sizeof(uint32_t)) != 0 || off + sizeof(uint32_t) > bf->len) {
+        return -1;
+    }
+    volatile uint32_t *reg = (volatile uint32_t *)((uint8_t *)bf->map + off);
+    if (write) {
+        if (slash_bar_file_start_write(bf) != 0) {
+            return -1;
+        }
+        *reg = *value;
+        (void) slash_bar_file_end_write(bf);
+    } else {
+        if (slash_bar_file_start_read(bf) != 0) {
+            return -1;
+        }
+        *value = *reg;
+        (void) slash_bar_file_end_read(bf);
+    }
+    return 0;
+}
+
+static int card_rm_read32(struct device *d, uint8_t bar, uint64_t addr, uint32_t *value)
+{
+    return card_rm_access(d, bar, addr, false, value);
+}
+
+static int card_rm_write32(struct device *d, uint8_t bar, uint64_t addr, uint32_t value)
+{
+    return card_rm_access(d, bar, addr, true, &value);
+}
+
+static void card_rm_sleep_us(uint32_t usec)
+{
+    (void) usleep(usec);
+}
+
 const struct design_write_hw design_write_hw_card = {
     .amc_ready = card_amc_ready,
     .park_user_clock = card_park_user_clock,
     .refresh_pf2 = card_refresh_pf2,
+    .rm_read32 = card_rm_read32,
+    .rm_write32 = card_rm_write32,
+    .rm_sleep_us = card_rm_sleep_us,
 };
+
+/* rm_io over the design-write hooks, for rm_drain_check(). */
+struct rm_io_ctx {
+    const struct design_write_hw *hw;
+    struct device *d;
+};
+
+static int rm_io_read32(void *ctx, uint8_t bar, uint64_t addr, uint32_t *value)
+{
+    struct rm_io_ctx *c = ctx;
+    return c->hw->rm_read32(c->d, bar, addr, value);
+}
+
+static int rm_io_write32(void *ctx, uint8_t bar, uint64_t addr, uint32_t value)
+{
+    struct rm_io_ctx *c = ctx;
+    return c->hw->rm_write32(c->d, bar, addr, value);
+}
+
+static void rm_io_sleep_us(void *ctx, uint32_t usec)
+{
+    struct rm_io_ctx *c = ctx;
+    c->hw->rm_sleep_us(usec);
+}
+
+/*
+ * Never write over a reconfigurable module that may still have transactions in
+ * flight (rm_state.h): drain it through its contract, or refuse unless the
+ * request forces it.  Runs after the card's health checks, so it touches the
+ * card only when it answers, and before the clock park, so that the park's
+ * reset never hits a live module.
+ */
+static uint16_t design_write_check_rm(const struct design_write_hw *hw, struct device *d,
+                                      uint8_t flags)
+{
+    struct rm_io_ctx ctx = { .hw = hw, .d = d };
+    const struct rm_io io = {
+        .ctx = &ctx,
+        .read32 = rm_io_read32,
+        .write32 = rm_io_write32,
+        .sleep_us = rm_io_sleep_us,
+    };
+    char why[640];
+    const bool ok = rm_drain_check(&d->rm, &io, RM_DRAIN_TIMEOUT_MS, why, sizeof(why));
+    if (ok) {
+        LOG(LOG_INFO, "design_write: %s: the loaded design may be replaced: %s",
+            d->pci_info.bdf, why);
+        return VRTD_RET_OK;
+    }
+    if ((flags & VRTD_DESIGN_WRITE_REPLACE_LIVE) != 0) {
+        LOG(LOG_WARNING, "design_write: %s: replacing a design not known to be drained, "
+            "as the request forces: %s", d->pci_info.bdf, why);
+        return VRTD_RET_OK;
+    }
+    LOG(LOG_ERR, "design_write: refusing %s: the loaded design (%s) is not known to be "
+        "drained: %s. Writing over it can leave NoC transactions unanswered and reset the "
+        "host. Force with VRTD_DESIGN_WRITE_REPLACE_LIVE (VRT_REPLACE_LIVE_RM=1) once it is "
+        "known to be idle", d->pci_info.bdf, rm_state_kind_name(d->rm.kind), why);
+    return VRTD_RET_RM_LIVE;
+}
 
 /*
  * Replace a design only from a safe state: card healthy, previous design
- * clocked below every image's timed rate. The client sets the new design's
- * own rate once the write has completed.
+ * drained (unless it is the same client's design being continued, or the
+ * request forces it), then clocked below every image's timed rate. The client
+ * sets the new design's own rate once the write has completed.
  */
-static uint16_t design_write_prepare(const struct design_write_hw *hw, struct device *d)
+static uint16_t design_write_prepare(const struct design_write_hw *hw, struct device *d,
+                                     uint8_t flags, bool check_rm)
 {
     if (d->needs_reset) {
         LOG(LOG_ERR, "design_write: refusing %s: a previous design write failed; "
@@ -763,6 +881,13 @@ static uint16_t design_write_prepare(const struct design_write_hw *hw, struct de
         LOG(LOG_ERR, "design_write: refusing %s: AMC state is %s; "
             "the card must be reset before it can be programmed", d->pci_info.bdf, state);
         return VRTD_RET_DEVICE_UNHEALTHY;
+    }
+
+    if (check_rm) {
+        uint16_t rm_ret = design_write_check_rm(hw, d, flags);
+        if (rm_ret != VRTD_RET_OK) {
+            return rm_ret;
+        }
     }
 
     if (hw->park_user_clock(d) != 0) {
@@ -1668,12 +1793,14 @@ static int client_finalize_pending_design_write(struct client *client)
                 &d->design, req_body->uuid,
                 (req_body->flags & VRTD_DESIGN_WRITE_MORE) != 0
             );
+            rm_state_write_completed(&d->rm, (req_body->flags & VRTD_DESIGN_WRITE_MORE) != 0);
             char uuid_str[DESIGN_UUID_STR_LEN];
             design_uuid_to_string(d->design.uuid, uuid_str);
             LOG(LOG_INFO, "Design write completed successfully for uid=%u conn_id=%llu (loaded design %s)",
                 (unsigned int)client->uid, (unsigned long long)client->conn_id, uuid_str);
         } else {
             design_state_write_unconfirmed(&d->design);
+            rm_state_write_failed(&d->rm);
             LOG(LOG_WARNING, "Design write transferred but PF2 refresh failed (ret=%u) for uid=%u conn_id=%llu; "
                 "the loaded design is unknown",
                 (unsigned int)design_write_ret,
@@ -1686,6 +1813,7 @@ static int client_finalize_pending_design_write(struct client *client)
         if (d != NULL) {
             d->needs_reset = true;
             design_state_write_failed(&d->design);
+            rm_state_write_failed(&d->rm);
         }
     }
 
@@ -2018,9 +2146,20 @@ static uint16_t client_handle_request_design_write(
 
     *resp_size = 0;
 
-    if (req_size < sizeof(*req_body)) {
+    if (req_size < VRTD_REQ_DESIGN_WRITE_V1_SIZE) {
         LOG(LOG_WARNING, "design_write: malformed request");
         return VRTD_RET_BAD_REQUEST;
+    }
+
+    /* A client from before the drain contract sends none. */
+    const struct vrtd_rm_contract *rm = NULL;
+    if (req_size >= sizeof(*req_body)) {
+        rm = &req_body->rm;
+        if (!rm_contract_valid(rm)) {
+            LOG(LOG_WARNING, "design_write: invalid drain contract (%u block(s))",
+                (unsigned int)rm->num_drain);
+            return VRTD_RET_INVALID_ARGUMENT;
+        }
     }
 
     if (req_body->dev_number >= client->state->devices.len) {
@@ -2047,7 +2186,8 @@ static uint16_t client_handle_request_design_write(
         return VRTD_RET_INVALID_ARGUMENT;
     }
 
-    const uint8_t known_flags = VRTD_DESIGN_WRITE_FORCE | VRTD_DESIGN_WRITE_MORE;
+    const uint8_t known_flags = VRTD_DESIGN_WRITE_FORCE | VRTD_DESIGN_WRITE_MORE |
+                                VRTD_DESIGN_WRITE_REPLACE_LIVE;
     if ((req_body->flags & ~known_flags) != 0) {
         LOG(LOG_WARNING, "design_write: invalid flags 0x%x", (unsigned int)req_body->flags);
         return VRTD_RET_INVALID_ARGUMENT;
@@ -2143,7 +2283,14 @@ static uint16_t client_handle_request_design_write(
         }
     }
 
-    uint16_t prepare_ret = design_write_prepare(client->state->design_write_hw, d);
+    /*
+     * A later PDI of the design this client is writing continues it: the region
+     * holds that half-written design, not one to drain.  After a shell switch
+     * the region holds none.
+     */
+    const bool continuing = d->design.writing && design_state_holds(&d->design, client->conn_id);
+    uint16_t prepare_ret = design_write_prepare(client->state->design_write_hw, d,
+                                                req_body->flags, !continuing);
     if (prepare_ret != VRTD_RET_OK) {
         return prepare_ret;
     }
@@ -2158,6 +2305,7 @@ static uint16_t client_handle_request_design_write(
             (unsigned int)req_body->dev_number);
         return VRTD_RET_INTERNAL_ERROR;
     }
+    rm_state_write_begin(&d->rm, rm, continuing);
 
     /*
      * Submit the fd for asynchronous DMA.  design_writer_submit_fd_async()
@@ -2245,6 +2393,7 @@ static uint16_t client_handle_request_set_shell_state(
      * report itself is refused below.
      */
     design_state_forget(&d->design);
+    rm_state_forget(&d->rm);
 
     if (d->current_shell != VRTD_SHELL_UNKNOWN && d->current_shell != shell_type) {
         LOG(LOG_NOTICE,
@@ -2364,6 +2513,7 @@ static uint16_t client_submit_cfgmem_program(
      * leave a UUID behind.
      */
     design_state_forget(&d->design);
+    rm_state_forget(&d->rm);
 
     /*
      * Hand the PDI fd to the worker.  On success it owns the fd and will close
@@ -2550,6 +2700,7 @@ static uint16_t client_submit_device_reset(
      * owns the device, so that no outcome of the job can leave a UUID behind.
      */
     design_state_forget(&device->design);
+    rm_state_forget(&device->rm);
 
     uint64_t job_id = 0;
     int submit_ret = flash_worker_submit_reset_async(
@@ -2704,6 +2855,7 @@ static uint16_t client_handle_request_device_hotplug_op(
             }
 
             design_state_forget(&d->design);
+            rm_state_forget(&d->rm);
 
             bool any_removed = false;
             for (uint8_t func = 0; func < 3; func++) {
@@ -2764,6 +2916,7 @@ static uint16_t client_handle_request_device_hotplug_op(
         }
 
         design_state_forget(&d->design);
+        rm_state_forget(&d->rm);
 
         switch (req_body->op) {
         case VRTD_DEVICE_HOTPLUG_OP_REMOVE:
@@ -3863,6 +4016,7 @@ static uint16_t client_handle_request_forget_design(
     design_uuid_to_string(d->design.uuid, uuid_str);
 
     design_state_forget(&d->design);
+    rm_state_forget(&d->rm);
 
     LOG(LOG_INFO, "forget_design: forgot design %s on %s (%zu holder(s)%s) uid=%u conn_id=%llu",
         uuid_str, d->pci_info.bdf, d->design.holders.len,

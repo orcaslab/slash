@@ -67,6 +67,8 @@ using DesignUuid = std::array<uint8_t, VRTD_DESIGN_UUID_LEN>;
 inline constexpr uint8_t DesignWriteForce = VRTD_DESIGN_WRITE_FORCE;
 /// Design write flag: more PDIs of the same design follow in later calls.
 inline constexpr uint8_t DesignWriteMore = VRTD_DESIGN_WRITE_MORE;
+/// Design write flag: replace the loaded design even if it is not known to be drained.
+inline constexpr uint8_t DesignWriteReplaceLive = VRTD_DESIGN_WRITE_REPLACE_LIVE;
 
 /**
  * @brief Tell whether a UUID is the null UUID.

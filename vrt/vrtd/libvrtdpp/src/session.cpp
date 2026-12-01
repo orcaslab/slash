@@ -649,6 +649,28 @@ DesignWriteResult Session::designWriteFile(const Device& device, std::string_vie
     return DesignWriteResult{raw.skipped, raw.num_holders};
 }
 
+DesignWriteResult Session::designWriteFileWithContract(const Device& device,
+                                                       std::string_view path,
+                                                       ShellType requiredShell,
+                                                       const DesignUuid& uuid, uint8_t flags,
+                                                       const vrtd_rm_contract& rm) const {
+    if (isClosed()) {
+        throw Error(VRTD_RET_BAD_LIB_CALL);
+    }
+    std::lock_guard<std::mutex> lk(*m);
+
+    std::string path_str(path);
+    vrtd_design_write_result raw = {};
+    auto ret = vrtd_design_write_file_ex(fd, device.getNum(), path_str.c_str(),
+                                         static_cast<uint8_t>(requiredShell),
+                                         uuid.data(), flags, &rm, &raw);
+    if (ret != VRTD_RET_OK) {
+        throw Error(ret);
+    }
+
+    return DesignWriteResult{raw.skipped, raw.num_holders};
+}
+
 void Session::cfgmemProgram(
     const Device& device,
     int input_fd,

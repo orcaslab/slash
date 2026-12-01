@@ -235,6 +235,21 @@ public:
      */
     HostBuffer allocHostBuffer(const Device &device, uint64_t length) const;
 
+    /**
+     * @brief Write a design file to @p device and tell vrtd how to check that the
+     *        design is drained before a later write replaces it (the RM drain
+     *        contract, docs/howto/rm-drain-contract.rst).
+     *
+     * Device::designWriteFile() with @p rm sent along (see vrtd_design_write_ex()).
+     * @param rm The design's drain blocks and control-path firewall; all-zero for none.
+     * @throws vrtd::Error on error; VRTD_RET_RM_LIVE if the design the device holds is
+     *         not known to be drained and @p flags lacks DesignWriteReplaceLive.
+     */
+    DesignWriteResult designWriteFileWithContract(const Device& device, std::string_view path,
+                                                  ShellType requiredShell,
+                                                  const DesignUuid& uuid, uint8_t flags,
+                                                  const vrtd_rm_contract& rm) const;
+
 private:
     int fd;
     mutable std::unique_ptr<std::mutex> m;

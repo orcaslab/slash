@@ -557,6 +557,44 @@ enum vrtd_ret vrtd_design_write_file(
 );
 
 /**
+ * @brief vrtd_design_write() with the design's RM drain contract.
+ *
+ * @p rm tells the daemon how to check, before a later write replaces this
+ * design, that it is drained (docs/howto/rm-drain-contract.rst). NULL, like
+ * vrtd_design_write(), declares nothing: the daemon will then refuse to
+ * replace the design unless that write sets #VRTD_DESIGN_WRITE_REPLACE_LIVE.
+ *
+ * @return As vrtd_design_write(); also #VRTD_RET_RM_LIVE if the design the
+ *         device holds is not known to be drained.
+ */
+enum vrtd_ret vrtd_design_write_ex(
+    int fd,
+    uint32_t dev,
+    int input_fd,
+    uint8_t required_shell,
+    const uint8_t *uuid,
+    uint8_t flags,
+    const struct vrtd_rm_contract *rm,
+    struct vrtd_design_write_result *result_out
+);
+
+/**
+ * @brief vrtd_design_write_file() with the design's RM drain contract.
+ *
+ * See vrtd_design_write_ex().
+ */
+enum vrtd_ret vrtd_design_write_file_ex(
+    int fd,
+    uint32_t dev,
+    const char *path,
+    uint8_t required_shell,
+    const uint8_t *uuid,
+    uint8_t flags,
+    const struct vrtd_rm_contract *rm,
+    struct vrtd_design_write_result *result_out
+);
+
+/**
  * @brief Program a PDI into cfgmem and reset into the programmed partition.
  *
  * The input FD is sent to the daemon via SCM_RIGHTS.  On success the daemon

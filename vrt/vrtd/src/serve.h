@@ -76,6 +76,15 @@ struct design_write_hw {
      * @return VRTD_RET_OK on success, another VRTD_RET_* code on failure.
      */
     uint16_t (*refresh_pf2)(struct device *d);
+    /**
+     * @brief Read or write a 32-bit register of the loaded design (the RM drain
+     *        contract), at an absolute address in a BAR's window.
+     * @return 0 on success, -1 if the access cannot be made.
+     */
+    int (*rm_read32)(struct device *d, uint8_t bar, uint64_t addr, uint32_t *value);
+    int (*rm_write32)(struct device *d, uint8_t bar, uint64_t addr, uint32_t value);
+    /** @brief Wait between two polls of a drain block. */
+    void (*rm_sleep_us)(uint32_t usec);
 };
 
 /** @brief The design-write steps that act on a real V80. */

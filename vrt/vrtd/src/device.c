@@ -317,6 +317,7 @@ static int device_open(struct device **out, const char *path)
     d->jtag = false;
     /* A device that was just opened holds a design vrtd knows nothing about. */
     d->design = design_state_init();
+    d->rm = rm_state_init();
 
     d->path = strdup(path);
     PROPAGATE_ERROR_NULL_STDC_LOG(d->path, LOG_ERR, "Failed to allocate memory for device data");
