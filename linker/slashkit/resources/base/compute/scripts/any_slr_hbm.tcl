@@ -86,7 +86,7 @@ if {$::asl_per_slr < 8} {
 # Bandwidth reserved per new port (MB/s, each direction). The static side spreads it evenly over
 # the 32 pseudo-channels.
 if {![info exists ::asl_bw]} {
-  set ::asl_bw 1500
+  set ::asl_bw 2000
 }
 # Pseudo-channels per new port. 32 = every port sees the whole 32 GB (16 x 32 = 512 extra NoC
 # paths: the NoC compiler times out and relaxes the whole solution, even at 500 MB/s per port).
@@ -100,7 +100,7 @@ if {![info exists ::asl_pcs_per_port]} {
 # Flows use one direct port (HBM8, host staging); the bookings are Best Effort floors, not caps.
 # Empty = keep the shipped 12,800.
 if {![info exists ::asl_direct_bw]} {
-  set ::asl_direct_bw 2000
+  set ::asl_direct_bw 1000
 }
 # Booking of each MEM vNoC unit (hbm_vnoc_00..07, MB/s each direction; the static side spreads it over
 # the unit's 32 pseudo-channels). The shipped shell books 500 at the NMU and 50 per pseudo-channel.
@@ -109,7 +109,7 @@ if {![info exists ::asl_direct_bw]} {
 # idle and the device total stops at ~4 channels (measured 48-53 GB/s). Booking more than one channel
 # per column makes the compiler spread each column's ports over both channels. Empty = shipped values.
 if {![info exists ::asl_mem_bw]} {
-  set ::asl_mem_bw ""
+  set ::asl_mem_bw 2000
 }
 # INI strategy of the new boundary paths: "driver" = owned by the RM (as MEM/DDR are), "load" =
 # owned by the static region: the static implementation routes and locks them, and every RM keeps them.
