@@ -210,6 +210,7 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
     pending_clock: Dict[str, str] = {}
     enabled_eth: set[int] = set()
     pre_synth_tcls: list[str] = []
+    hbm_port_root = "smartconnect"
     debug_nets: list[DebugNetSpec] = []
 
     def _commit_clock():
@@ -304,6 +305,13 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
                 if not tcl_path.is_absolute():
                     tcl_path = path.parent / tcl_path
                 pre_synth_tcls.append(str(tcl_path.resolve()))
+            elif k.lower() == "hbm_port_root":
+                hbm_port_root = v.strip().lower()
+                if hbm_port_root not in ("smartconnect", "cdc"):
+                    raise ValueError(
+                        f"Invalid hbm_port_root value '{v}' in [user_region]. "
+                        "Use smartconnect or cdc."
+                    )
             else:
                 # ignore unknown keys in [user_region] to be lenient
                 continue
@@ -326,7 +334,8 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
 
     # Attach network spec
     cfg.net = NetworkSpec(enabled_eth=enabled_eth)
-    cfg.user_region = UserRegionSpec(pre_synth_tcls=pre_synth_tcls)
+    cfg.user_region = UserRegionSpec(
+        pre_synth_tcls=pre_synth_tcls, hbm_port_root=hbm_port_root)
     cfg.debug = DebugSpec(nets=debug_nets)
 
     return cfg

@@ -335,7 +335,15 @@ def generate_tcl(config: LinkerConfiguration) -> None:
             instances, si_bd_port="ctl_fw_cdc/M00_AXI"))
     else:
         ctx.update(build_axilite_smartconnect_context(instances))
-    ctx.update(build_hbm_smartconnect_context(instances, bd, max_si=16))
+    hbm_root = config.configuration.user_region.hbm_port_root
+    if hbm_root != "smartconnect" and config.shell_type != ShellType.COMPUTE:
+        raise ValueError("[user_region] hbm_port_root=cdc is for shell=compute only.")
+    ctx.update(build_hbm_smartconnect_context(
+        instances, bd, max_si=16, root=hbm_root))
+    if any(r["kind"] == "cdc" for r in ctx["hbm_root_create"]):
+        # The crossings' timing constraints; the IP itself comes from the base IP repository.
+        ctx["hbm_port_cdc_xdc"] = str(
+            config.ip_repository / "slash_base" / "hbm_port_cdc" / "hbm_port_cdc.xdc")
     ctx.update(build_ddr_smartconnect_context(instances, max_si=16))
     ctx.update(build_mem_pools_context(
         instances, config.shell_type, installed_base_bd(config.shell_type)))

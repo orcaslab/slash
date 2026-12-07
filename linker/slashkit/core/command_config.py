@@ -185,9 +185,16 @@ Connectivity Configuration Format:
     eth_<idx>=<0|1>
       Example: eth_0=1
 
-  [user_region]  - Custom TCL scripts
+  [user_region]  - Custom TCL scripts and user-region options
     pre_synth=<path_to_tcl>
       Example: pre_synth=custom_constraints.tcl
+    hbm_port_root=<smartconnect|cdc>
+      Example: hbm_port_root=cdc
+      Compute shell: an HBM channel with a single master is rooted by an
+      hbm_port_cdc clock crossing (asynchronous FIFOs, ~40 ns less per round
+      trip at 200 MHz) instead of a 1:1 SmartConnect. That master must be 256
+      bits wide. Channels with several masters keep their SmartConnect root.
+      Default smartconnect.
 
   [debug]  - Debug net visibility
     net=<instance>.<port>
