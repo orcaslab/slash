@@ -50,7 +50,7 @@ from slashkit.emit.metadata.system_map_ctx import (
 from slashkit.emit.hw.service_region.service_layer_ctx import *
 
 from slashkit.core.command_config import LinkerConfiguration, ShellType
-from slashkit.core.mem_pools import MEM_POOLS, POOL_BW_MBPS, shell_pool, shell_pools
+from slashkit.core.mem_pools import MEM_POOLS, MEM_VNOC_BW_MBPS, POOL_BW_MBPS, shell_pool, shell_pools, shell_vnoc_bw
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +118,8 @@ def build_mem_pools_context(instances: dict, shell_type: ShellType, base_bd=None
     whenever the installed shell has them (the shell's NoC solution names them), so they are
     listed in "mem_pool_nocs" even when no kernel uses them.
     """
-    available = shell_pools(base_bd) if shell_type == ShellType.COMPUTE else ["MEM"]
+    available = shell_pools(
+        base_bd) if shell_type == ShellType.COMPUTE else ["MEM"]
     wanted = set()
     for inst in instances.values():
         for port, tgt in inst.params.get("mem_sp", {}).items():
@@ -133,10 +134,12 @@ def build_mem_pools_context(instances: dict, shell_type: ShellType, base_bd=None
         )
     ctx = {"mem_direct": [], "mem_smart_nodes": [], "mem_smart_roots": [],
            "mem_pool_nocs": [], "mem_pools": available, "mem_pool_bw": POOL_BW_MBPS,
-           "mem_pool_ports": {}}
+           "mem_pool_ports": {},
+           "mem_vnoc_bw": shell_vnoc_bw(base_bd) if shell_type == ShellType.COMPUTE else MEM_VNOC_BW_MBPS}
     pools = {}
     for name in available:
-        pool = shell_pool(base_bd, name) if shell_type == ShellType.COMPUTE else MEM_POOLS[name]
+        pool = shell_pool(
+            base_bd, name) if shell_type == ShellType.COMPUTE else MEM_POOLS[name]
         if pool is None:  # shell_pools() saw the port name but no address window: use defaults
             pool = MEM_POOLS[name]
         pools[name] = pool
@@ -334,7 +337,16 @@ def generate_tcl(config: LinkerConfiguration) -> None:
             instances, si_bd_port="ctl_fw_cdc/M00_AXI"))
     else:
         ctx.update(build_axilite_smartconnect_context(instances))
-    ctx.update(build_hbm_smartconnect_context(instances, bd, max_si=16))
+    hbm_root = config.configuration.user_region.hbm_port_root
+    if hbm_root != "smartconnect" and config.shell_type != ShellType.COMPUTE:
+        raise ValueError(
+            "[user_region] hbm_port_root=cdc is for shell=compute only.")
+    ctx.update(build_hbm_smartconnect_context(
+        instances, bd, max_si=16, root=hbm_root))
+    if any(r["kind"] == "cdc" for r in ctx["hbm_root_create"]):
+        # The crossings' timing constraints; the IP itself comes from the base IP repository.
+        ctx["hbm_port_cdc_xdc"] = str(
+            config.ip_repository / "slash_base" / "hbm_port_cdc" / "hbm_port_cdc.xdc")
     ctx.update(build_ddr_smartconnect_context(instances, max_si=16))
     ctx.update(build_mem_pools_context(
         instances, config.shell_type, installed_base_bd(config.shell_type)))
@@ -389,7 +401,8 @@ def generate_tcl(config: LinkerConfiguration) -> None:
     for name in ctx.get("mem_pools", ["MEM"]):
         pool = MEM_POOLS[name]
         terms_mem_noc["axi_terminators"] += build_mem_noc_terminators(
-            used_targets, num_mem=ctx.get("mem_pool_ports", {}).get(name, pool.num_ports),
+            used_targets, num_mem=ctx.get(
+                "mem_pool_ports", {}).get(name, pool.num_ports),
             noc_pin_fmt=pool.noc_pin_fmt,
             base_name=pool.term_base,
         )["axi_terminators"]

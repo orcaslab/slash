@@ -2586,6 +2586,14 @@ proc create_hier_cell_static_region { parentCell nameHier } {
   create_hier_cell_aved $hier_obj aved
 
   # Create instance: clk_wizard_0, and set properties
+  #
+  # clk_out1 clocks the 64 direct HBM ports (axi_noc_cips HBM*_AXI on NOC_NMU_HBM2E, aclk5) and
+  # is the RP's static_region_clk. It was 360 MHz (2.778 ns), which no RM closes: the NOC_NMU_HBM2E
+  # sites sit in clock-region row Y11, which has no fabric, so the nearest flop of the RP (row Y10)
+  # is 1.8-2.4 ns of route away with zero logic levels, and NMU <-> SmartConnect paths missed by
+  # 0.1-0.7 ns even with every SmartConnect pinned to row Y10 (a32-BW2 img_a64/img_v32, 11-15).
+  # 250 MHz (4.0 ns) gives those paths 1.2 ns more: 256 b x 250 MHz = 8 GB/s per port, 512 GB/s
+  # for all 64. The NoC and the HBM controllers are unaffected (the NMU crosses to the NoC clock).
   set clk_wizard_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wizard_0 ]
   set_property -dict [list \
     CONFIG.CLKOUT_DRIVES {No_buffer,BUFG,BUFG,BUFG,BUFG,BUFG,BUFG} \
@@ -2594,7 +2602,7 @@ proc create_hier_cell_static_region { parentCell nameHier } {
     CONFIG.CLKOUT_MATCHED_ROUTING {false,false,false,false,false,false,false} \
     CONFIG.CLKOUT_PORT {clk_out1,clk_out2,clk_out3,clk_out4,clk_out5,clk_out6,clk_out7} \
     CONFIG.CLKOUT_REQUESTED_DUTY_CYCLE {50.000,50.000,50.000,50.000,50.000,50.000,50.000} \
-    CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {360,100.000,100.000,100.000,100.000,100.000,100.000} \
+    CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {250,100.000,100.000,100.000,100.000,100.000,100.000} \
     CONFIG.CLKOUT_REQUESTED_PHASE {0.000,0.000,0.000,0.000,0.000,0.000,0.000} \
     CONFIG.CLKOUT_USED {true,false,false,false,false,false,false} \
     CONFIG.RESET_TYPE {ACTIVE_LOW} \

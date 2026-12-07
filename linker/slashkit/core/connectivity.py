@@ -35,6 +35,9 @@ class NetworkSpec:
 @dataclass
 class UserRegionSpec:
     pre_synth_tcls: list[str]
+    # hbm_port_root=cdc (compute shell): an HBM channel with a single master is
+    # rooted by an hbm_port_cdc clock crossing instead of a 1:1 SmartConnect.
+    hbm_port_root: str = "smartconnect"
 
 
 @dataclass(frozen=True)

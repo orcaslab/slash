@@ -59,7 +59,8 @@ def _shell_bd(tmp_path, any_slr=True):
 
 def _link(tmp_path, monkeypatch, sps, any_slr=True, n=None):
     n = n if n is not None else len(sps)
-    lines = ["[connectivity]", "shell=compute", f"nk=tg:{n}:" + ".".join(f"tg_{i}" for i in range(n))]
+    lines = ["[connectivity]", "shell=compute",
+             f"nk=tg:{n}:" + ".".join(f"tg_{i}" for i in range(n))]
     lines += [f"sp=tg_{i}.m_axi_gmem0:{t}" for i, t in enumerate(sps)]
     f = tmp_path / "link.cfg"
     f.write_text("\n".join(lines) + "\n")
@@ -69,7 +70,8 @@ def _link(tmp_path, monkeypatch, sps, any_slr=True, n=None):
     conf._configuration = cfg
     conf._kernels = [k]
     conf._kernel_instances = apply_config_to_instances(cfg, [k])
-    conf._bd_ports = load_bd_ports_from_lines(generate_bd_port_lines(num_ddr=12, num_virt=0))
+    conf._bd_ports = load_bd_ports_from_lines(
+        generate_bd_port_lines(num_ddr=12, num_virt=0))
     conf._build_dir = tmp_path
     conf._project_name = "pools"
     conf._clock_hz = 200_000_000
@@ -84,7 +86,8 @@ def _link(tmp_path, monkeypatch, sps, any_slr=True, n=None):
 def test_parse_pool_targets():
     assert _parse_target("MEM_SLR0").domain == "MEM_SLR0"
     assert _parse_target("mem_slr1").domain == "MEM_SLR1"
-    assert _parse_target("MEM_SLR2").domain == "MEM"   # alias: the SLR2 vNoC ports
+    # alias: the SLR2 vNoC ports
+    assert _parse_target("MEM_SLR2").domain == "MEM"
     assert _parse_target("MEM").domain == "MEM"
     with pytest.raises(ValueError):
         _parse_target("MEM_SLR3")
@@ -92,13 +95,15 @@ def test_parse_pool_targets():
 
 def test_pool_names():
     assert canonical_pool("MEM_SLR2") == "MEM"
-    assert MEM_POOLS["MEM"].noc_pin(3) == "/hbm_vnoc_03/S00_AXI"     # unchanged MEM pins
+    assert MEM_POOLS["MEM"].noc_pin(
+        3) == "/hbm_vnoc_03/S00_AXI"     # unchanged MEM pins
     assert MEM_POOLS["MEM_SLR0"].ini_port(7) == "HBM_S0_INI_07"
     assert MEM_POOLS["MEM_SLR1"].noc_pin(0) == "/hbm_s1_noc_00/S00_AXI"
 
 
 def test_shell_detection(tmp_path):
-    assert shell_pools(_shell_bd(tmp_path, True)) == ["MEM", "MEM_SLR0", "MEM_SLR1"]
+    assert shell_pools(_shell_bd(tmp_path, True)) == [
+        "MEM", "MEM_SLR0", "MEM_SLR1"]
     assert shell_pools(_shell_bd(tmp_path, False)) == ["MEM"]
     assert shell_pools(None) == ["MEM"]
 
@@ -118,22 +123,31 @@ def test_pools_round_robin_and_cells(tmp_path, monkeypatch):
         assert re.search(rf"connect_bd_intf_net \[get_bd_intf_pins tg_{i}/m_axi_gmem0\] "
                          rf"\[get_bd_intf_pins /hbm_s0_noc_{i:02d}/S00_AXI\]", t)
     # SLR1: two masters direct on units 0 and 1, the rest terminated.
-    assert re.search(r"\[get_bd_intf_pins tg_9/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_00/S00_AXI\]", t)
-    assert re.search(r"\[get_bd_intf_pins tg_10/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_01/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_9/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_00/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_10/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_01/S00_AXI\]", t)
     for i in range(2, 8):
-        assert re.search(rf"axi_register_slice_mems1term_\d+/M_AXI\] \[get_bd_intf_pins /hbm_s1_noc_{i:02d}/S00_AXI\]", t)
+        assert re.search(
+            rf"axi_register_slice_mems1term_\d+/M_AXI\] \[get_bd_intf_pins /hbm_s1_noc_{i:02d}/S00_AXI\]", t)
     # MEM_SLR2 is MEM: hbm_vnoc_00, other vNoC units terminated as before.
-    assert re.search(r"\[get_bd_intf_pins tg_11/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_00/S00_AXI\]", t)
-    assert re.search(r"axi_register_slice_memterm_\d+/M_AXI\] \[get_bd_intf_pins /hbm_vnoc_07/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_11/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_00/S00_AXI\]", t)
+    assert re.search(
+        r"axi_register_slice_memterm_\d+/M_AXI\] \[get_bd_intf_pins /hbm_vnoc_07/S00_AXI\]", t)
     # Every per-SLR NoC cell of the shell is recreated, wired to its INI port, clocked, windowed.
     for s in (0, 1):
         for i in range(8):
             c, p = f"hbm_s{s}_noc_{i:02d}", f"HBM_S{s}_INI_{i:02d}"
-            assert re.search(rf"create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc {c} ", t)
-            assert re.search(rf"connect_bd_intf_net \[get_bd_intf_ports {p}\] \[get_bd_intf_pins {c}/M00_INI\]", t)
-            assert re.search(rf"connect_bd_net \[get_bd_pins user_clk\] \[get_bd_pins {c}/aclk0\]", t)
+            assert re.search(
+                rf"create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc {c} ", t)
+            assert re.search(
+                rf"connect_bd_intf_net \[get_bd_intf_ports {p}\] \[get_bd_intf_pins {c}/M00_INI\]", t)
+            assert re.search(
+                rf"connect_bd_net \[get_bd_pins user_clk\] \[get_bd_pins {c}/aclk0\]", t)
             pcs = [i, i + 8, i + 16, i + 24]
-            ap = " ".join("{0x%X 1G}" % (0x4000000000 + q * 0x40000000) for q in pcs)
+            ap = " ".join("{0x%X 1G}" %
+                          (0x4000000000 + q * 0x40000000) for q in pcs)
             assert f"set_property APERTURES {{{ap}}} [get_bd_intf_ports {p}]" in t
     assert "read_bw {1500} write_bw {1500}" in t
 
@@ -142,8 +156,10 @@ def test_old_shell_unchanged(tmp_path, monkeypatch):
     """On a shell without per-SLR ports nothing new is emitted, and MEM binds as before."""
     t = _link(tmp_path, monkeypatch, ["MEM", "MEM"], any_slr=False)
     assert "hbm_s0_noc" not in t and "hbm_s1_noc" not in t and "HBM_S0_INI" not in t
-    assert re.search(r"\[get_bd_intf_pins tg_0/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_00/S00_AXI\]", t)
-    assert re.search(r"\[get_bd_intf_pins tg_1/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_01/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_0/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_00/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_1/m_axi_gmem0\] \[get_bd_intf_pins /hbm_vnoc_01/S00_AXI\]", t)
 
 
 def test_pool_on_old_shell_fails(tmp_path, monkeypatch):
@@ -169,8 +185,10 @@ def test_parse_explicit_unit():
 
 def test_explicit_unit_binding(tmp_path, monkeypatch):
     t = _link(tmp_path, monkeypatch, ["MEM_SLR0_6", "MEM_SLR1_2"])
-    assert re.search(r"\[get_bd_intf_pins tg_0/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s0_noc_06/S00_AXI\]", t)
-    assert re.search(r"\[get_bd_intf_pins tg_1/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_02/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_0/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s0_noc_06/S00_AXI\]", t)
+    assert re.search(
+        r"\[get_bd_intf_pins tg_1/m_axi_gmem0\] \[get_bd_intf_pins /hbm_s1_noc_02/S00_AXI\]", t)
 
 
 def test_pool_shape_read_from_shell_bd(tmp_path):
@@ -189,7 +207,8 @@ def test_pool_shape_read_from_shell_bd(tmp_path):
                               "x": "HBM_S0_INI_00 HBM_S1_INI_00"}))
     p = shell_pool(bd, "MEM_SLR1")
     assert p.num_ports == 2 and p.port_pcs(1) == [1, 9, 17, 25]
-    assert p.apertures_tcl(0) == "{0x4000000000 1G} {0x4200000000 1G} {0x4400000000 1G} {0x4600000000 1G}"
+    assert p.apertures_tcl(
+        0) == "{0x4000000000 1G} {0x4200000000 1G} {0x4400000000 1G} {0x4600000000 1G}"
 
 
 def test_pool_real_shell_bd():
@@ -203,5 +222,29 @@ def test_pool_real_shell_bd():
     if not os.environ.get("SLASH_ASL9_BD") or not bd.is_file():
         pytest.skip("no asl9 build (set SLASH_ASL9_BD)")
     p = shell_pool(bd, "MEM_SLR0")
-    assert (p.num_ports, p.pcs_per_port, p.bw_mbps, p.ini_strategy) == (4, 8, 1500, "driver")
+    assert (p.num_ports, p.pcs_per_port, p.bw_mbps,
+            p.ini_strategy) == (4, 8, 1500, "driver")
     assert p.port_pcs(1) == [1, 5, 9, 13, 17, 21, 25, 29]
+
+
+def test_vnoc_bw_read_from_shell_bd(tmp_path):
+    """The RM books the MEM vNoC units as the installed shell does (500 when the BD has no such cell)."""
+    import json
+    from slashkit.core.mem_pools import shell_vnoc_bw, MEM_VNOC_BW_MBPS
+    bd = tmp_path / "slash_base.bd"
+    bd.write_text(json.dumps({"design": {"components": {"hbm_vnoc_00": {
+        "vlnv": "xilinx.com:ip:axi_noc:1.1", "interface_ports": {"S00_AXI": {"parameters": {
+            "CONNECTIONS": {"value": "M00_INI {read_bw {4000} write_bw {4000}}"}}}}}}}}))
+    assert shell_vnoc_bw(bd) == 4000
+    assert shell_vnoc_bw(None) == MEM_VNOC_BW_MBPS == 500
+    empty = tmp_path / "empty.bd"
+    empty.write_text(json.dumps({"design": {}}))
+    assert shell_vnoc_bw(empty) == 500
+
+
+def test_vnoc_bw_in_rm_template(tmp_path, monkeypatch):
+    """Linked RM: every hbm_vnoc unit carries the booking from the context (500 on the shipped shell)."""
+    t = _link(tmp_path, monkeypatch, ["MEM_SLR0_1"])
+    pat = r"CONFIG.CONNECTIONS \{M00_INI \{read_bw \{500\} write_bw \{500\}\}\}\s+CONFIG.NOC_PARAMS \{\}\s+" \
+          r"CONFIG.CATEGORY \{pl\}\s+\] \[get_bd_intf_pins /hbm_vnoc_0\d/S00_AXI\]"
+    assert len(re.findall(pat, t)) == 8

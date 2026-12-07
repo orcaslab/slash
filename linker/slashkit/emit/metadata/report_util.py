@@ -310,6 +310,8 @@ def create_utilization_xml(nodes: Dict[str, TreeNode]) -> ET.ElementTree:
             p.search(inst)
             for p in [
                 re.compile(r".*_sc_.*"),  # hbm_sc_01, etc.
+                # hbm_port_cdc roots (hbm_port_root=cdc)
+                re.compile(r"^hbm_cdc_\d+"),
                 re.compile(r"^smartconnect.*"),  # smartconnect_0, etc.
             ]
         )

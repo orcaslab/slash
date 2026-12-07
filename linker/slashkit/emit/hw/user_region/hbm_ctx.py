@@ -26,6 +26,10 @@ from slashkit.core.port import BusType
 from slashkit.core.bd_ports import BlockDesignPorts
 
 
+# HBM_AXI_<k> ports of the static shell: AXI4, 64-bit address, 256-bit data.
+HBM_PORT_DATA_WIDTH = 256
+
+
 def _to_int_or_none(v: Optional[object]) -> Optional[int]:
     if v is None:
         return None
@@ -46,14 +50,24 @@ def build_hbm_smartconnect_context(
     *,
     max_si: int = 16,
     base_name: str = "hbm_sc",
+    root: str = "smartconnect",
 ) -> dict:
     """
     Instantiate per-HBM-channel SmartConnect ONLY if that channel has ≥1 AXI4FULL writers.
     Otherwise leave the HBM port unused so the generic terminator can handle it.
+
+    root="cdc": a channel with a single master is rooted by an hbm_port_cdc clock
+    crossing (hbm_cdc_<k>) instead of a 1:1 SmartConnect; that master must be 256
+    bits wide (the crossing does not convert width). Channels with several masters
+    keep their SmartConnect root.
     """
+    if root not in ("smartconnect", "cdc"):
+        raise ValueError(f"unknown HBM root '{root}': use smartconnect or cdc")
+
     # Gather AXI4FULL kernel pins targeting HBM<i>
     by_hbm: Dict[int, List[str]] = defaultdict(list)
     direct: Dict[int, bool] = {}
+    widths: Dict[str, Optional[int]] = {}
 
     for inst in instances.values():
         mem_sp = inst.params.get("mem_sp", {})
@@ -75,6 +89,7 @@ def build_hbm_smartconnect_context(
                 continue
 
             by_hbm[idx].append(f"{inst.name}/{k_port}")
+            widths[f"{inst.name}/{k_port}"] = inst.kernel.port(k_port).width
             if tgt.get("direct"):
                 direct[idx] = True
 
@@ -102,16 +117,40 @@ def build_hbm_smartconnect_context(
             hbm_root_out.append({"src_pin": sources[0], "dst_port": dst_port})
             continue
 
-        # Root SC config: 2 clocks (aclk, aclk1), 1 SI, 1 MI
-        root_name = f"{base_name}_{h_idx:02d}"
+        cdc = root == "cdc" and len(sources) == 1
+        if cdc:
+            mismatched = [s for s in sources if widths.get(
+                s) not in (None, HBM_PORT_DATA_WIDTH)]
+            if mismatched:
+                raise ValueError(
+                    f"HBM{h_idx}: hbm_port_root=cdc needs a {HBM_PORT_DATA_WIDTH}-bit master (the HBM "
+                    f"port's width; the clock crossing does not convert width): "
+                    + ", ".join(f"{s} is {widths[s]}" for s in mismatched))
+
         clk0 = "user_clk"
         clk1 = "[get_bd_ports static_region_clk]"
         rst = "ilreduced_logic_0/Res"
+
+        if cdc:
+            # Single master -> hbm_port_cdc (kernel clock -> static clock) -> HBM port
+            cdc_name = f"hbm_cdc_{h_idx:02d}"
+            hbm_root_create.append(
+                {"name": cdc_name, "idx": h_idx, "kind": "cdc", "src": sources[0],
+                 "clk0": clk0, "clk1": clk1, "rst": rst})
+            hbm_root_in.append(
+                {"src_pin": sources[0], "dst_pin": f"{cdc_name}/s_axi"})
+            hbm_root_out.append(
+                {"src_pin": f"{cdc_name}/m_axi", "dst_port": dst_port})
+            continue
+
+        # Root SC config: 2 clocks (aclk, aclk1), 1 SI, 1 MI
+        root_name = f"{base_name}_{h_idx:02d}"
 
         hbm_root_create.append(
             {
                 "name": root_name,
                 "idx": h_idx,
+                "kind": "smartconnect",
                 "clk0": clk0,
                 "clk1": clk1,
                 "rst": rst,

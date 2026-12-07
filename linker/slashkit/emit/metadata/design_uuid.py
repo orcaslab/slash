@@ -195,7 +195,8 @@ def restamp_vbin(
                     else:
                         dst.addfile(member)
         except tarfile.TarError as e:
-            raise VbinStampError(f"{vbin_path} is not a vbin archive: {e}") from e
+            raise VbinStampError(
+                f"{vbin_path} is not a vbin archive: {e}") from e
 
         if not stamped:
             raise VbinStampError(f"{vbin_path} holds no {SYSTEM_MAP_NAME}")

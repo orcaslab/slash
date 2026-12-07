@@ -100,7 +100,8 @@ def test_drain_given_twice(tmp_path):
 
 
 def test_drain_entry():
-    e = build_drain_entry("k", BASE, 0x10000, {"offset": 0x1000, "ident": 0x46525354})
+    e = build_drain_entry("k", BASE, 0x10000, {
+                          "offset": 0x1000, "ident": 0x46525354})
     assert e == {"offset": "0x1000", "id": "0x46525354", "version": 1}
 
 
@@ -118,7 +119,8 @@ def test_drain_entry_refuses_msix_shadow(offset):
 
 def test_drain_entry_msix_shadow_only_at_bar_start():
     # The same offsets in a kernel further up the BAR are ordinary registers.
-    e = build_drain_entry("k", BASE + 0x10000, 0x10000, {"offset": 0x40, "ident": 1})
+    e = build_drain_entry("k", BASE + 0x10000, 0x10000,
+                          {"offset": 0x40, "ident": 1})
     assert e["offset"] == "0x40"
 
 
@@ -130,9 +132,11 @@ def test_system_map_context_and_template(tmp_path):
         nk=foldsim_afu:2:a_0 b_0
         drain=a_0:0x1000:0x46525354
     """)
-    instances = {i.name: i for i in apply_config_to_instances(cfg, [_kernel()])}
+    instances = {i.name: i for i in apply_config_to_instances(cfg, [
+                                                              _kernel()])}
     axilite = [
-        {"inst": "a_0", "busif": "s_axi_control", "segment": "Reg", "offset": BASE, "range": 0x10000},
+        {"inst": "a_0", "busif": "s_axi_control",
+            "segment": "Reg", "offset": BASE, "range": 0x10000},
         {"inst": "b_0", "busif": "s_axi_control", "segment": "Reg", "offset": BASE + 0x10000,
          "range": 0x10000},
     ]

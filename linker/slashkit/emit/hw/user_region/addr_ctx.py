@@ -111,8 +111,9 @@ def build_axilite_address_context(
 # user BAR.
 CTL_FIREWALL_BASE = 0x0202_07FF_0000
 CTL_FIREWALL_RANGE = 0x0000_1000
-# Wait limit in static_region_clk cycles: 5 us at its 360 MHz, far below any PCIe
-# completion timeout (the shortest range starts at 50 us).
+# Wait limit in static_region_clk cycles: 7.2 us at its 250 MHz (5 us at the 360 MHz
+# of shells before asl12), far below any PCIe completion timeout (the shortest
+# range starts at 50 us).
 CTL_FIREWALL_TIMEOUT_CYCLES = 1800
 
 

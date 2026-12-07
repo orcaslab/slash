@@ -43,22 +43,28 @@
 # SLR0: the RP owns exactly 8 NMU512 sites there (rows Y5-Y6), all free in the shipped shell.
 # SLR1: 15 of 21 RP sites are free; two per VNoC column are used, matching SLR0.
 # SLR2: no new ports. MEM (HBM_VNOC_INI_00..07) already enters there, plus the 64 HBM_AXI ports.
-# Two ports per VNoC column and SLR = one per physical VNoC channel (8 channels and 8 inter-die
-# bridges per SLR boundary on xcv80).
+#
+# Every NMU512 injects into channel A of its VNoC column, and all HBM traffic from NMU512 units
+# reaches the HBM NoC through the 8 VNoC channel tops (4 columns x 2 channels, NCRB_X0..3 Y0/Y1).
+# Port k of each SLR therefore sits in VNoC column k (k = 0..3): the four ports of an SLR use four
+# different columns, and each column carries one SLR0 port, one SLR1 port and two MEM units (whose
+# sites put two per column). asl9 put SLR0 and SLR1 ports 0-1 in column 0 and ports 2-3 in column 1,
+# so both SLRs shared the same two channels (measured: 36 GB/s read for SLR0+SLR1 together vs 60 alone).
+# Ports 4-7 (unused at the default asl_per_slr 4) take the remaining RP sites.
 if {![info exists ::asl_ports]} {
   set ::asl_ports {
-    {0 0 NOC_NMU512_X0Y5} {0 1 NOC_NMU512_X0Y6}
-    {0 2 NOC_NMU512_X1Y5} {0 3 NOC_NMU512_X1Y6}
-    {0 4 NOC_NMU512_X2Y5} {0 5 NOC_NMU512_X2Y6}
-    {0 6 NOC_NMU512_X3Y5} {0 7 NOC_NMU512_X3Y6}
-    {1 0 NOC_NMU512_X0Y8} {1 1 NOC_NMU512_X0Y10}
-    {1 2 NOC_NMU512_X1Y7} {1 3 NOC_NMU512_X1Y8}
-    {1 4 NOC_NMU512_X2Y8} {1 5 NOC_NMU512_X2Y9}
-    {1 6 NOC_NMU512_X3Y8} {1 7 NOC_NMU512_X3Y10}
+    {0 0 NOC_NMU512_X0Y5} {0 1 NOC_NMU512_X1Y5}
+    {0 2 NOC_NMU512_X2Y5} {0 3 NOC_NMU512_X3Y5}
+    {0 4 NOC_NMU512_X0Y6} {0 5 NOC_NMU512_X1Y6}
+    {0 6 NOC_NMU512_X2Y6} {0 7 NOC_NMU512_X3Y6}
+    {1 0 NOC_NMU512_X0Y8} {1 1 NOC_NMU512_X1Y7}
+    {1 2 NOC_NMU512_X2Y8} {1 3 NOC_NMU512_X3Y8}
+    {1 4 NOC_NMU512_X0Y10} {1 5 NOC_NMU512_X1Y8}
+    {1 6 NOC_NMU512_X2Y7} {1 7 NOC_NMU512_X3Y10}
   }
 }
 # Build-time overrides (for exploring variants without editing this file).
-foreach {var envn} {asl_bw SLASH_ASL_BW asl_per_slr SLASH_ASL_PER_SLR asl_pcs_per_port SLASH_ASL_PCS asl_direct_bw SLASH_ASL_DIRECT_BW asl_ini_strategy SLASH_ASL_STRATEGY} {
+foreach {var envn} {asl_bw SLASH_ASL_BW asl_per_slr SLASH_ASL_PER_SLR asl_pcs_per_port SLASH_ASL_PCS asl_direct_bw SLASH_ASL_DIRECT_BW asl_ini_strategy SLASH_ASL_STRATEGY asl_mem_bw SLASH_ASL_MEM_BW} {
   if {[info exists ::env($envn)]} { set ::$var $::env($envn) }
 }
 # Build-time variant switch: SLASH_ANY_SLR_HBM=0 in the environment of `slashkit install`
@@ -80,7 +86,7 @@ if {$::asl_per_slr < 8} {
 # Bandwidth reserved per new port (MB/s, each direction). The static side spreads it evenly over
 # the 32 pseudo-channels.
 if {![info exists ::asl_bw]} {
-  set ::asl_bw 1500
+  set ::asl_bw 2000
 }
 # Pseudo-channels per new port. 32 = every port sees the whole 32 GB (16 x 32 = 512 extra NoC
 # paths: the NoC compiler times out and relaxes the whole solution, even at 500 MB/s per port).
@@ -94,7 +100,16 @@ if {![info exists ::asl_pcs_per_port]} {
 # Flows use one direct port (HBM8, host staging); the bookings are Best Effort floors, not caps.
 # Empty = keep the shipped 12,800.
 if {![info exists ::asl_direct_bw]} {
-  set ::asl_direct_bw 2000
+  set ::asl_direct_bw 1000
+}
+# Booking of each MEM vNoC unit (hbm_vnoc_00..07, MB/s each direction; the static side spreads it over
+# the unit's 32 pseudo-channels). The shipped shell books 500 at the NMU and 50 per pseudo-channel.
+# Bookings decide routes: with every user port at a few hundred MB/s the NoC compiler keeps all of
+# them on channel A of each VNoC column, so channel B (half of the 8 channels into the HBM NoC) stays
+# idle and the device total stops at ~4 channels (measured 48-53 GB/s). Booking more than one channel
+# per column makes the compiler spread each column's ports over both channels. Empty = shipped values.
+if {![info exists ::asl_mem_bw]} {
+  set ::asl_mem_bw 2000
 }
 # INI strategy of the new boundary paths: "driver" = owned by the RM (as MEM/DDR are), "load" =
 # owned by the static region: the static implementation routes and locks them, and every RM keeps them.
@@ -134,6 +149,12 @@ proc asl_port {slr idx} { return [format "HBM_S%d_INI_%02d" $slr $idx] }
 proc asl_tg   {slr idx} { return [format "hbm_s%d_tg_%02d" $slr $idx] }
 
 proc asl_rp {} {
+  if {$::asl_mem_bw ne ""} {
+    foreach c [get_bd_cells -quiet hbm_vnoc_*] {
+      set_property CONFIG.CONNECTIONS "M00_INI {read_bw {$::asl_mem_bw} write_bw {$::asl_mem_bw}}" [get_bd_intf_pins $c/S00_AXI]
+    }
+    puts "any_slr_hbm: MEM vNoC units booked at $::asl_mem_bw MB/s"
+  }
   if {[llength $::asl_ports] == 0} { return }
   set n [llength $::asl_ports]
   # One contiguous 32 GB aperture (all 32 pseudo-channels). A list of 32 adjacent 1 GB apertures
@@ -199,6 +220,23 @@ proc asl_rp {} {
 }
 
 proc asl_static {} {
+  if {$::asl_mem_bw ne ""} {
+    # The static inputs that carry MEM (HBM_VNOC_INI_00..07) are the axi_noc_cips INIs below the
+    # per-SLR range whose CONNECTIONS reach HBM (S04..S11 in this shell).
+    set mpc [expr {int(ceil(double($::asl_mem_bw) / 32.0))}]
+    set m 0
+    foreach p [get_bd_intf_pins /static_region/noc/axi_noc_cips/S*_INI] {
+      if {![regexp {S(\d+)_INI} [get_property NAME $p] -> k] || [scan $k %d] >= $::asl_nsi_base} continue
+      set c [get_property CONFIG.CONNECTIONS $p]
+      if {![string match "*HBM*_PORT*" $c]} continue
+      regsub -all {read_bw \{[0-9]+\}} $c "read_bw {$mpc}" c
+      regsub -all {write_bw \{[0-9]+\}} $c "write_bw {$mpc}" c
+      set_property CONFIG.CONNECTIONS $c $p
+      incr m
+    }
+    if {$m != 8} { error "any_slr_hbm: expected 8 MEM static inputs with HBM paths, found $m" }
+    puts "any_slr_hbm: MEM static inputs booked at $mpc MB/s per pseudo-channel"
+  }
   if {[llength $::asl_ports] == 0} { return }
   # The NoC compiler's default effort times out on this traffic set; high effort solves it.
   set_param noc.enableCompilerHiEffort true
@@ -257,6 +295,20 @@ proc asl_static {} {
         [get_bd_addr_segs static_region/noc/axi_noc_cips/$nsi/$seg] -force
     }
     incr i
+  }
+  # NoC-only exploration (SH2/explore): solve the NoC at BD level, keep the QoS report and the solved
+  # routes (.ncr), and stop before synthesis. Never set in a real install.
+  if {[info exists ::env(ASL_EXPLORE)]} {
+    set rc [catch {validate_bd_design} e]
+    puts "ASLX: validate rc=$rc bw=$::asl_bw mem=$::asl_mem_bw direct=$::asl_direct_bw msg=[string range $e 0 300]"
+    catch {report_noc_qos -file $::env(ASL_EXPLORE)/qos.txt} e2
+    catch {
+      foreach f [split [exec find [get_property DIRECTORY [current_project]] -name *.ncr] "\n"] {
+        if {$f ne ""} { file copy -force $f $::env(ASL_EXPLORE)/[file tail $f] }
+      }
+    }
+    puts "ASLX: report_noc_qos: $e2"
+    exit
   }
 }
 

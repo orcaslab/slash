@@ -23,10 +23,16 @@ full upstream history and adds the platform work that the
 - **Compute shell with per-SLR HBM.** NoC ingress for HBM in SLR0 and SLR1
   (link targets `MEM_SLR0` / `MEM_SLR1`), one 32 GB aperture, and a booking
   read from the installed shell. The vNoC memory ingress is pinned to SLR2.
-  This is the static shell flashed on our V80s.
+  The per-SLR ports are spread over the four VNoC columns, and the direct
+  HBM ports run at 250 MHz, where they close timing
+  ([how-to](docs/howto/hbm-compute-shell.rst)). This is the static shell
+  flashed on our V80s.
 - **slashkit.**
   - Direct HBM binding: `sp=<port>:HBM<k>:DIRECT` and `clk=<port>:STATIC`,
     with no SmartConnect.
+  - `hbm_port_root=cdc` in `[user_region]`: a lean clock crossing instead of
+    a 1:1 SmartConnect in front of each single-master HBM port, about 40 ns
+    less per round trip.
   - The kernel clock is constrained and recorded at the timed rate.
   - Timing and area reports with an SLR breakdown.
   - The Vivado version is taken from the installed tool.

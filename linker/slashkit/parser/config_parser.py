@@ -50,13 +50,16 @@ def _parse_target(s: str) -> MemoryTarget:
         name = mp.group(1).upper()
         pool = canonical_pool(name)
         if pool is None:
+            aliases = ', '.join(
+                f'{a}={b}' for a, b in MEM_POOL_ALIASES.items())
             raise ValueError(
-                f"Unsupported memory target '{s}'. Per-SLR pools are MEM_SLR0, MEM_SLR1 and "
-                f"MEM_SLR2 ({', '.join(f'{a}={b}' for a, b in MEM_POOL_ALIASES.items())})."
+                f"Unsupported memory target '{s}'. Per-SLR pools are "
+                f"MEM_SLR0, MEM_SLR1 and MEM_SLR2 ({aliases})."
             )
         if mp.group(2) is not None:
             if pool == "MEM":
-                raise ValueError(f"'{s}': MEM_SLR2 is MEM, which takes no unit index.")
+                raise ValueError(
+                    f"'{s}': MEM_SLR2 is MEM, which takes no unit index.")
             return MemoryTarget(domain=pool, index=int(mp.group(2)))
         return MemoryTarget(domain=pool, index="")
     m = _RE_TARGET.match(s)
@@ -140,7 +143,8 @@ def _parse_sp_value(val: str) -> SpMapping:
         raise ValueError(f"Invalid sp '{val}': the only flag is DIRECT")
     direct = "DIRECT" in flags
     if direct and target.domain != "HBM":
-        raise ValueError(f"Invalid sp '{val}': DIRECT applies to HBM<k> targets only")
+        raise ValueError(
+            f"Invalid sp '{val}': DIRECT applies to HBM<k> targets only")
     return SpMapping(inst=inst.strip(), port=port.strip(), target=target, direct=direct)
 
 
@@ -153,7 +157,8 @@ def _parse_clk_value(val: str) -> ClockBind:
         left, right = val.split(":")
         inst, port = left.split(".", 1)
     except Exception as e:
-        raise ValueError(f"Invalid clk '{val}'. Expected 'inst.port:STATIC'") from e
+        raise ValueError(
+            f"Invalid clk '{val}'. Expected 'inst.port:STATIC'") from e
     if right.strip().upper() != "STATIC":
         raise ValueError(f"Invalid clk '{val}': the only source is STATIC")
     return ClockBind(inst=inst.strip(), port=port.strip(), source="static_region_clk")
@@ -210,6 +215,7 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
     pending_clock: Dict[str, str] = {}
     enabled_eth: set[int] = set()
     pre_synth_tcls: list[str] = []
+    hbm_port_root = "smartconnect"
     debug_nets: list[DebugNetSpec] = []
 
     def _commit_clock():
@@ -252,7 +258,8 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
             elif line.startswith("sp="):
                 cfg.sps.append(_parse_sp_value(line.split("=", 1)[1].strip()))
             elif line.startswith("clk="):
-                cfg.clock_binds.append(_parse_clk_value(line.split("=", 1)[1].strip()))
+                cfg.clock_binds.append(_parse_clk_value(
+                    line.split("=", 1)[1].strip()))
             elif line.startswith("drain="):
                 cfg.drains.append(
                     _parse_drain_value(line.split("=", 1)[1].strip()))
@@ -304,6 +311,13 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
                 if not tcl_path.is_absolute():
                     tcl_path = path.parent / tcl_path
                 pre_synth_tcls.append(str(tcl_path.resolve()))
+            elif k.lower() == "hbm_port_root":
+                hbm_port_root = v.strip().lower()
+                if hbm_port_root not in ("smartconnect", "cdc"):
+                    raise ValueError(
+                        f"Invalid hbm_port_root value '{v}' in [user_region]. "
+                        "Use smartconnect or cdc."
+                    )
             else:
                 # ignore unknown keys in [user_region] to be lenient
                 continue
@@ -326,7 +340,8 @@ def parse_connectivity_file(path: str | Path) -> ConnectivityConfig:
 
     # Attach network spec
     cfg.net = NetworkSpec(enabled_eth=enabled_eth)
-    cfg.user_region = UserRegionSpec(pre_synth_tcls=pre_synth_tcls)
+    cfg.user_region = UserRegionSpec(
+        pre_synth_tcls=pre_synth_tcls, hbm_port_root=hbm_port_root)
     cfg.debug = DebugSpec(nets=debug_nets)
 
     return cfg
@@ -398,7 +413,8 @@ def apply_config_to_instances(
     # 3b) Clock bindings: a kernel clock input on the static region clock
     for cb in cfg.clock_binds:
         if cb.inst not in instances:
-            raise KeyError(f"[connectivity] clk refers to unknown instance '{cb.inst}'.")
+            raise KeyError(
+                f"[connectivity] clk refers to unknown instance '{cb.inst}'.")
         inst = instances[cb.inst]
         canon_port = _resolve_port_name_for_kernel(inst.kernel, cb.port)
         if inst.kernel.port(canon_port).ptype != BusType.CLOCK:

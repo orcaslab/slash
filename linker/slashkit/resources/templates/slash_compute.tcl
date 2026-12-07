@@ -403,7 +403,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_00/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_00/S00_AXI]
@@ -427,7 +427,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_01/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_01/S00_AXI]
@@ -451,7 +451,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_02/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_02/S00_AXI]
@@ -475,7 +475,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_03/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_03/S00_AXI]
@@ -499,7 +499,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_04/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_04/S00_AXI]
@@ -523,7 +523,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_05/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_05/S00_AXI]
@@ -547,7 +547,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_06/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_06/S00_AXI]
@@ -571,7 +571,7 @@ update_compile_order -fileset sources_1
  ] [get_bd_intf_pins /hbm_vnoc_07/M00_INI]
 
   set_property -dict [ list \
-   CONFIG.CONNECTIONS {M00_INI {read_bw {500} write_bw {500}}} \
+   CONFIG.CONNECTIONS {M00_INI {read_bw {{ "{" ~ mem_vnoc_bw ~ "}" }} write_bw {{ "{" ~ mem_vnoc_bw ~ "}" }}}} \
    CONFIG.NOC_PARAMS {} \
    CONFIG.CATEGORY {pl} \
  ] [get_bd_intf_pins /hbm_vnoc_07/S00_AXI]
@@ -814,9 +814,25 @@ connect_bd_intf_net \
 {% endfor %}
 {% endfor %}
 
-# === HBM root SmartConnects (instantiate only for channels with writers) ===
+# === HBM roots (instantiate only for channels with writers) ===
+# [user_region] hbm_port_root=cdc: a channel with a single master is rooted by an
+# hbm_port_cdc clock crossing (hbm_cdc_<k>) instead of a 1:1 SmartConnect.
+{% if hbm_port_cdc_xdc is defined %}
+import_files -fileset constrs_1 -norecurse {{ hbm_port_cdc_xdc }}
+set_property -dict { used_in_synthesis false processing_order LATE } [get_files *hbm_port_cdc.xdc]
+{% endif %}
 {% for r in hbm_root_create|default([]) %}
 # {{ r.name }} drives HBM{{ "%02d"|format(r.idx) }}
+{% if r.kind == "cdc" %}
+set {{ r.name }} [ create_bd_cell -type ip -vlnv user.org:user:hbm_port_cdc:1.0 {{ r.name }} ]
+# The kernel side returns the master's IDs.
+set _idw [get_property CONFIG.ID_WIDTH [get_bd_intf_pins {{ r.src }}]]
+if {$_idw eq "" || $_idw < 1} { set _idw 1 }
+set_property CONFIG.ID_WIDTH $_idw ${{ r.name }}
+connect_bd_net [get_bd_pins {{ r.name }}/s_aclk]  [get_bd_pins {{ r.clk0 }}]
+connect_bd_net [get_bd_pins {{ r.name }}/m_aclk]  {{ r.clk1 }}
+connect_bd_net [get_bd_pins {{ r.name }}/aresetn] [get_bd_pins {{ r.rst }}]
+{% else %}
 set {{ r.name }} [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 {{ r.name }} ]
 set_property -dict [list \
   CONFIG.NUM_CLKS {2} \
@@ -827,6 +843,7 @@ set_property -dict [list \
 connect_bd_net [get_bd_pins {{ r.name }}/aclk]   [get_bd_pins {{ r.clk0 }}]
 connect_bd_net [get_bd_pins {{ r.name }}/aclk1]  {{ r.clk1 }}
 connect_bd_net [get_bd_pins {{ r.name }}/aresetn] [get_bd_pins {{ r.rst }}]
+{% endif %}
 {% endfor %}
 
 # === Wire into the root (either single source or last reduction MI) ===

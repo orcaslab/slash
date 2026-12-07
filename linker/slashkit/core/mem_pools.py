@@ -58,9 +58,12 @@ class MemPool:
     term_base: str       # terminator base name for unused ingress units
     shell_feature: bool  # True if only any-SLR HBM shells have it
     pcs_per_port: int = 32
-    windows: Optional[Dict[int, List[Tuple[int, int]]]] = None  # from the installed shell's BD
-    ini_strategy: str = "driver"  # INI strategy of the units' boundary ports (from the shell's BD)
-    bw_mbps: Optional[int] = None  # booking of each unit (MB/s, read and write), from the shell's BD
+    windows: Optional[Dict[int, List[Tuple[int, int]]]
+                      ] = None  # from the installed shell's BD
+    # INI strategy of the units' boundary ports (from the shell's BD)
+    ini_strategy: str = "driver"
+    # booking of each unit (MB/s, read and write), from the shell's BD
+    bw_mbps: Optional[int] = None
 
     def port_pcs(self, index: int) -> List[int]:
         """HBM pseudo-channels (0..31) the unit serves."""
@@ -109,6 +112,9 @@ MEM_POOLS: Dict[str, MemPool] = {
 # NoC bandwidth reserved per per-SLR ingress unit (MB/s, read and write). Must equal the shell's
 # value (resources/base/compute/scripts/any_slr_hbm.tcl, asl_bw).
 POOL_BW_MBPS = 1500
+
+# Booking of each MEM vNoC unit (hbm_vnoc_00..07) in the shipped compute shell (MB/s, read and write).
+MEM_VNOC_BW_MBPS = 500
 
 # Targets that are other names for a pool.
 MEM_POOL_ALIASES: Dict[str, str] = {"MEM_SLR2": "MEM"}
@@ -161,7 +167,8 @@ def shell_port_windows(base_bd: Optional[Path]) -> Dict[str, List[Tuple[int, int
         if not re.fullmatch(r"HBM_S\d_INI_\d{2}", port):
             continue
         blocks = (mm or {}).get("address_blocks", {})
-        out[port] = sorted((int(b["base_address"], 0), _size(b["range"])) for b in blocks.values())
+        out[port] = sorted((int(b["base_address"], 0), _size(b["range"]))
+                           for b in blocks.values())
     return out
 
 
@@ -178,12 +185,14 @@ def shell_pool(base_bd: Optional[Path], name: str) -> Optional[MemPool]:
     if n == 0:
         return None
     pcs = {len(wins[p.ini_port(i)]) for i in range(n)}
-    per = 32 if wins[p.ini_port(0)] and wins[p.ini_port(0)][0][1] >= (32 << 30) else max(pcs)
+    per = 32 if wins[p.ini_port(0)] and wins[p.ini_port(
+        0)][0][1] >= (32 << 30) else max(pcs)
     strat, bw = "driver", None
     try:
         doc = json.loads(Path(base_bd).read_text())
         ports = doc.get("design", {}).get("interface_ports", {})
-        strat = ports.get(p.ini_port(0), {}).get("parameters", {}).get("INI_STRATEGY", {}).get("value", "driver")
+        strat = ports.get(p.ini_port(0), {}).get("parameters", {}).get(
+            "INI_STRATEGY", {}).get("value", "driver")
         cell = _find_key(doc, p.noc_cell(0))
         conn = (cell or {}).get("interface_ports", {}).get("S00_AXI", {}).get("parameters", {}) \
             .get("CONNECTIONS", {}).get("value", "")
@@ -211,6 +220,22 @@ def _find_key(obj, key):
             if r is not None:
                 return r
     return None
+
+
+def shell_vnoc_bw(base_bd: Optional[Path]) -> int:
+    """Booking (MB/s) of the installed shell's MEM vNoC units, read from hbm_vnoc_00's S00_AXI CONNECTIONS
+    in its BD. The RM recreates these cells and must book what the shell booked (the shell's routes are
+    the RM's locked NoC solution). MEM_VNOC_BW_MBPS when the BD is absent or has no such cell."""
+    if base_bd is None:
+        return MEM_VNOC_BW_MBPS
+    try:
+        cell = _find_key(json.loads(Path(base_bd).read_text()), "hbm_vnoc_00")
+        conn = (cell or {}).get("interface_ports", {}).get("S00_AXI", {}).get("parameters", {}) \
+            .get("CONNECTIONS", {}).get("value", "")
+        m = re.search(r"read_bw \{(\d+)\}", conn)
+        return int(m.group(1)) if m else MEM_VNOC_BW_MBPS
+    except (ValueError, OSError, AttributeError):
+        return MEM_VNOC_BW_MBPS
 
 
 def shell_has_pool(base_bd: Optional[Path], pool: str) -> bool:
