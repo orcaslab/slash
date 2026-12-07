@@ -145,7 +145,8 @@ def test_read_uuid_of_unstamped_system_map_is_none():
 
 def test_stamp_rejects_a_file_that_is_not_a_system_map():
     with pytest.raises(ValueError):
-        du.stamp_system_map_xml(b"<Report><Platform>Hardware</Platform></Report>")
+        du.stamp_system_map_xml(
+            b"<Report><Platform>Hardware</Platform></Report>")
 
 
 # ---- restamping a built vbin -------------------------------------------------
@@ -241,7 +242,8 @@ def test_restamp_follows_a_symlink_to_the_real_vbin(tmp_path):
     assert _vbin_uuid(vbin) == stamped
     # The temporary file was made next to the real vbin, and is gone.
     assert sorted(p.name for p in real_dir.iterdir()) == ["design.vbin"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["builds", "current.vbin"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "builds", "current.vbin"]
 
 
 def test_restamp_refuses_a_vbin_with_several_hard_links(tmp_path):
@@ -265,7 +267,8 @@ def test_restamp_syncs_the_new_archive_before_renaming(tmp_path, monkeypatch):
     real_replace = os.replace
 
     def fsync(fd):
-        events.append(("fsync", os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))))
+        events.append(("fsync", os.path.basename(
+            os.readlink(f"/proc/self/fd/{fd}"))))
         real_fsync(fd)
 
     def replace(src, dst):
@@ -307,7 +310,8 @@ def test_restamp_of_a_missing_file_fails_cleanly(tmp_path):
 def _hw_build_dir(tmp_path, project="design"):
     build_dir = tmp_path / f"{project}.prj"
     (build_dir / "images").mkdir(parents=True)
-    (build_dir / "images" / f"top_i_slash_slash_{project}_inst_0_partial.pdi").write_bytes(PDI)
+    (build_dir / "images" /
+     f"top_i_slash_slash_{project}_inst_0_partial.pdi").write_bytes(PDI)
     (build_dir / f"report_utilization_{project}.xml").write_bytes(REPORT)
     (build_dir / "system_map.xml").write_bytes(SYSTEM_MAP)
     return SimpleNamespace(

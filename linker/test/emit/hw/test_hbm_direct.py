@@ -43,13 +43,15 @@ def test_parse_direct_and_clk():
     assert not _parse_sp_value("k_0.m_axi_hbm:HBM12").direct
     with pytest.raises(ValueError):
         _parse_sp_value("k_0.m_axi_mem:MEM:DIRECT")
-    assert _parse_clk_value("k_0.hbm_clk:STATIC") == ClockBind("k_0", "hbm_clk", "static_region_clk")
+    assert _parse_clk_value("k_0.hbm_clk:STATIC") == ClockBind(
+        "k_0", "hbm_clk", "static_region_clk")
     with pytest.raises(ValueError):
         _parse_clk_value("k_0.hbm_clk:USER")
 
 
 def _apply(width=256, direct=True, two=False):
-    sps = [SpMapping("k_0", "m_axi_hbm", MemoryTarget("HBM", 12), direct=direct)]
+    sps = [SpMapping("k_0", "m_axi_hbm", MemoryTarget(
+        "HBM", 12), direct=direct)]
     if two:
         sps.append(SpMapping("k_0", "m_axi_mem", MemoryTarget("HBM", 12)))
     cfg = ConnectivityConfig(nk=[NKSpec("k", 1, ["k_0"])], sps=sps,
@@ -60,7 +62,8 @@ def _apply(width=256, direct=True, two=False):
 def test_direct_wiring_has_no_smartconnect():
     ctx = build_hbm_smartconnect_context(_apply(), _BD())
     assert ctx["hbm_root_create"] == [] and ctx["hbm_reduce_nodes"] == []
-    assert ctx["hbm_root_out"] == [{"src_pin": "k_0/m_axi_hbm", "dst_port": "HBM_AXI_12"}]
+    assert ctx["hbm_root_out"] == [
+        {"src_pin": "k_0/m_axi_hbm", "dst_port": "HBM_AXI_12"}]
 
 
 def test_plain_binding_keeps_the_smartconnect():

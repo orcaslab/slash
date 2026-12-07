@@ -41,7 +41,8 @@ def test_firewall_window_is_in_last_slot_of_user_bar():
 
 
 def test_context_for_kernels_below_firewall():
-    ctx = build_ctl_firewall_context([_window(0x0202_0000_0000), _window(0x0202_0001_0000)])
+    ctx = build_ctl_firewall_context(
+        [_window(0x0202_0000_0000), _window(0x0202_0001_0000)])
     assert ctx["ctl_firewall"]["base"] == CTL_FIREWALL_BASE
     assert ctx["ctl_firewall"]["timeout_cycles"] > 0
 

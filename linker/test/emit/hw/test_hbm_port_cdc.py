@@ -35,7 +35,8 @@ from slashkit.parser.config_parser import (
     parse_connectivity_file,
 )
 
-IPREPO = Path(__file__).resolve().parents[3] / "slashkit" / "resources" / "base" / "common" / "iprepo"
+IPREPO = Path(__file__).resolve(
+).parents[3] / "slashkit" / "resources" / "base" / "common" / "iprepo"
 CDC_DIR = IPREPO / "hbm_port_cdc"
 
 
@@ -44,7 +45,8 @@ def _kernel(n, width=256):
              "ap_rst_n": Port("ap_rst_n", BusType.RESET),
              "m_axi_mem_0": Port("m_axi_mem_0", BusType.AXI4FULL, width=512)}
     for k in range(n):
-        ports[f"m_axi_hbm_{k}"] = Port(f"m_axi_hbm_{k}", BusType.AXI4FULL, width=width)
+        ports[f"m_axi_hbm_{k}"] = Port(
+            f"m_axi_hbm_{k}", BusType.AXI4FULL, width=width)
     return Kernel(name="bw", component_xml_path=Path("component.xml"), ports=ports, vlnv="x:y:bw:1.0")
 
 
@@ -56,7 +58,8 @@ def _conf(tmp_path, body, kernel):
     conf._configuration = cfg
     conf._kernels = [kernel]
     conf._kernel_instances = apply_config_to_instances(cfg, [kernel])
-    conf._bd_ports = load_bd_ports_from_lines(generate_bd_port_lines(num_ddr=12, num_virt=0))
+    conf._bd_ports = load_bd_ports_from_lines(
+        generate_bd_port_lines(num_ddr=12, num_virt=0))
     conf._build_dir = tmp_path
     conf._project_name = "cdc"
     conf._clock_hz = 200_000_000
@@ -65,9 +68,11 @@ def _conf(tmp_path, body, kernel):
 
 
 def _cfg(sps, root=None, shell="compute", extra=(), user_region=()):
-    lines = ["[connectivity]", f"shell={shell}", "nk=bw:1:bw_0", "sp=bw_0.m_axi_mem_0:MEM", *extra]
+    lines = ["[connectivity]",
+             f"shell={shell}", "nk=bw:1:bw_0", "sp=bw_0.m_axi_mem_0:MEM", *extra]
     lines += [f"sp=bw_0.m_axi_hbm_{k}:{t}" for k, t in enumerate(sps)]
-    ur = ([f"hbm_port_root={root}"] if root is not None else []) + list(user_region)
+    ur = ([f"hbm_port_root={root}"]
+          if root is not None else []) + list(user_region)
     if ur:
         lines += ["[user_region]", *ur]
     return "\n".join(lines) + "\n"
@@ -89,7 +94,8 @@ def test_parse(tmp_path, v, want):
 def test_parse_default_and_bad_value(tmp_path):
     f = tmp_path / "c.cfg"
     f.write_text(_cfg([]))
-    assert parse_connectivity_file(f).user_region.hbm_port_root == "smartconnect"
+    assert parse_connectivity_file(
+        f).user_region.hbm_port_root == "smartconnect"
     f.write_text(_cfg([], root="fifo"))
     with pytest.raises(ValueError, match="hbm_port_root"):
         parse_connectivity_file(f)
@@ -103,9 +109,11 @@ def test_default_keeps_smartconnect_roots(tmp_path):
 
 def test_cdc_roots_every_single_master_channel(tmp_path):
     hbm = [16, 17, 18, 33]
-    t = _render(tmp_path, _cfg([f"HBM{h}" for h in hbm], root="cdc"), _kernel(len(hbm)))
+    t = _render(tmp_path, _cfg(
+        [f"HBM{h}" for h in hbm], root="cdc"), _kernel(len(hbm)))
     assert not re.search(r"smartconnect:1.0 hbm_sc_\d+ ", t)
-    assert len(re.findall(r"create_bd_cell -type ip -vlnv user.org:user:hbm_port_cdc:1.0 hbm_cdc_\d+", t)) == len(hbm)
+    assert len(re.findall(
+        r"create_bd_cell -type ip -vlnv user.org:user:hbm_port_cdc:1.0 hbm_cdc_\d+", t)) == len(hbm)
     for k, h in enumerate(hbm):
         c = f"hbm_cdc_{h}"
         assert f"set _idw [get_property CONFIG.ID_WIDTH [get_bd_intf_pins bw_0/m_axi_hbm_{k}]]" in t
@@ -119,14 +127,16 @@ def test_cdc_roots_every_single_master_channel(tmp_path):
 
 
 def test_several_masters_keep_their_smartconnect(tmp_path):
-    t = _render(tmp_path, _cfg(["HBM16", "HBM16", "HBM18"], root="cdc"), _kernel(3))
+    t = _render(tmp_path, _cfg(
+        ["HBM16", "HBM16", "HBM18"], root="cdc"), _kernel(3))
     assert "smartconnect:1.0 hbm_sc_16 " in t
     assert "hbm_sc_16/M00_AXI] [get_bd_intf_ports HBM_AXI_16]" in t
     assert re.findall(r"hbm_port_cdc:1.0 (\S+)", t) == ["hbm_cdc_18"]
 
 
 def test_direct_bindings_and_no_root_get_no_crossing(tmp_path):
-    t = _render(tmp_path, _cfg(["HBM0:DIRECT"], root="cdc", extra=["clk=bw_0.hbm_clk:STATIC"]), _kernel(1))
+    t = _render(tmp_path, _cfg(["HBM0:DIRECT"], root="cdc", extra=[
+                "clk=bw_0.hbm_clk:STATIC"]), _kernel(1))
     assert "connect_bd_intf_net [get_bd_intf_pins bw_0/m_axi_hbm_0] [get_bd_intf_ports HBM_AXI_00]" in t
     assert "hbm_port_cdc:1.0" not in t and "hbm_port_cdc.xdc" not in t
 
@@ -138,19 +148,24 @@ def test_wide_master_is_refused(tmp_path):
 
 def test_service_shell_is_refused(tmp_path):
     with pytest.raises(ValueError, match="shell=compute only"):
-        generate_tcl(_conf(tmp_path, _cfg(["HBM16"], root="cdc", shell="service"), _kernel(1)))
+        generate_tcl(_conf(tmp_path, _cfg(
+            ["HBM16"], root="cdc", shell="service"), _kernel(1)))
 
 
 def test_packaged_ip_matches_the_template_and_source():
     ns = {"spirit": "http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009"}
     root = ET.parse(CDC_DIR / "component.xml").getroot()
-    vlnv = ":".join(root.find(f"spirit:{k}", ns).text for k in ("vendor", "library", "name", "version"))
+    vlnv = ":".join(root.find(f"spirit:{k}", ns).text for k in (
+        "vendor", "library", "name", "version"))
     assert vlnv == "user.org:user:hbm_port_cdc:1.0"
-    files = [e.text for e in root.iter(f"{{{ns['spirit']}}}name") if e.text and e.text.endswith(".v")]
+    files = [e.text for e in root.iter(
+        f"{{{ns['spirit']}}}name") if e.text and e.text.endswith(".v")]
     assert files and all(f == "src/hbm_port_cdc.v" for f in files)
-    buses = {b.find("spirit:name", ns).text for b in root.iter(f"{{{ns['spirit']}}}busInterface")}
+    buses = {b.find("spirit:name", ns).text for b in root.iter(
+        f"{{{ns['spirit']}}}busInterface")}
     assert {"s_axi", "m_axi", "s_aclk", "m_aclk", "aresetn"} <= buses
-    params = {p.find("spirit:name", ns).text for p in root.find("spirit:parameters", ns)}
+    params = {p.find("spirit:name", ns).text for p in root.find(
+        "spirit:parameters", ns)}
     assert "ID_WIDTH" in params
     src = (CDC_DIR / "src" / "hbm_port_cdc.v").read_text()
     assert re.search(r"^module hbm_port_cdc #\(", src, re.MULTILINE)
@@ -163,6 +178,7 @@ def test_packaged_ip_matches_the_template_and_source():
 
 def test_exported_ip_repository_has_the_crossing(tmp_path):
     from slashkit.emit.render import export_package
-    export_package("slashkit.resources.base.common.iprepo", tmp_path / "slash_base")
+    export_package("slashkit.resources.base.common.iprepo",
+                   tmp_path / "slash_base")
     for f in ("component.xml", "hbm_port_cdc.xdc", "src/hbm_port_cdc.v", "xgui/hbm_port_cdc_v1_0.tcl"):
         assert (tmp_path / "slash_base" / "hbm_port_cdc" / f).is_file(), f

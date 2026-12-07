@@ -416,7 +416,8 @@ def _format_target(domain: str, index: Optional[int]) -> str:
     if index is None or index == "":
         return dom
     if dom in MEM_POOLS and dom != "MEM":
-        return f"{dom}_{index}"  # MEM_SLR0_3: the runtime reads any MEM* target as HBM_VNOC
+        # MEM_SLR0_3: the runtime reads any MEM* target as HBM_VNOC
+        return f"{dom}_{index}"
     return f"{dom}{index}"
 
 

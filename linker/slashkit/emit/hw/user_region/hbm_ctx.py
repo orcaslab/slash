@@ -119,7 +119,8 @@ def build_hbm_smartconnect_context(
 
         cdc = root == "cdc" and len(sources) == 1
         if cdc:
-            mismatched = [s for s in sources if widths.get(s) not in (None, HBM_PORT_DATA_WIDTH)]
+            mismatched = [s for s in sources if widths.get(
+                s) not in (None, HBM_PORT_DATA_WIDTH)]
             if mismatched:
                 raise ValueError(
                     f"HBM{h_idx}: hbm_port_root=cdc needs a {HBM_PORT_DATA_WIDTH}-bit master (the HBM "
@@ -136,8 +137,10 @@ def build_hbm_smartconnect_context(
             hbm_root_create.append(
                 {"name": cdc_name, "idx": h_idx, "kind": "cdc", "src": sources[0],
                  "clk0": clk0, "clk1": clk1, "rst": rst})
-            hbm_root_in.append({"src_pin": sources[0], "dst_pin": f"{cdc_name}/s_axi"})
-            hbm_root_out.append({"src_pin": f"{cdc_name}/m_axi", "dst_port": dst_port})
+            hbm_root_in.append(
+                {"src_pin": sources[0], "dst_pin": f"{cdc_name}/s_axi"})
+            hbm_root_out.append(
+                {"src_pin": f"{cdc_name}/m_axi", "dst_port": dst_port})
             continue
 
         # Root SC config: 2 clocks (aclk, aclk1), 1 SI, 1 MI
