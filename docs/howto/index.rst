@@ -24,3 +24,4 @@ Task-oriented recipes for common operations.
    use-rtl-kernels
    diagnose-host-resets
    rm-drain-contract
+   hbm-compute-shell
